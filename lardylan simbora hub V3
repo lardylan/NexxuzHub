@@ -1,3 +1,7 @@
+local AIMBOT_KEY_CONFIG = "AIMBOT_LARDYLAN_V3_7x9m2k4p8q_haidu24"
+local AIMBOT_KEY_DURATION_HOURS = 24
+local AIMBOT_KEY_DURATION_SECONDS = AIMBOT_KEY_DURATION_HOURS * 3600
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local InsertService = game:GetService("InsertService")
@@ -18,6 +22,9 @@ if playerGui:FindFirstChild("LardylanFovCircleGui") then
 	playerGui.LardylanFovCircleGui:Destroy()
 end
 
+getgenv().LardylanScriptState = getgenv().LardylanScriptState or {}
+local PrevSt = getgenv().LardylanScriptState
+
 getgenv().LardylanScriptState = {
 	zombieActive = false,
 	vampireActive = false,
@@ -29,6 +36,9 @@ getgenv().LardylanScriptState = {
 	cloneSyncConnection = nil,
 	currentCloneTrack = nil,
 	currentCloneAnimKey = nil,
+	aimbotKeyValue = AIMBOT_KEY_CONFIG,
+	aimbotKeyActivatedAt = PrevSt.aimbotKeyActivatedAt,
+	aimbotKeyExpiresAt = PrevSt.aimbotKeyExpiresAt,
 	aimbotUnlocked = false,
 	aimbotEnabled = false,
 	aimbotConnection = nil,
@@ -80,6 +90,28 @@ getgenv().LardylanScriptState = {
 }
 
 local St = getgenv().LardylanScriptState
+
+function St.isAimbotKeyValid()
+	if not St.aimbotKeyExpiresAt then
+		return false
+	end
+	if os.time() >= St.aimbotKeyExpiresAt then
+		St.aimbotUnlocked = false
+		St.aimbotKeyActivatedAt = nil
+		St.aimbotKeyExpiresAt = nil
+		return false
+	end
+	return true
+end
+
+function St.activateAimbotKey()
+	local now = os.time()
+	St.aimbotKeyActivatedAt = now
+	St.aimbotKeyExpiresAt = now + AIMBOT_KEY_DURATION_SECONDS
+	St.aimbotUnlocked = true
+end
+
+St.aimbotUnlocked = St.isAimbotKeyValid()
 
 function St.getCharacter()
 	return player.Character or player.CharacterAdded:Wait()
@@ -722,7 +754,7 @@ titleLabel.Size = UDim2.new(1, -38, 1, 0)
 titleLabel.Position = UDim2.new(0, 6, 0, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Font = Enum.Font.Arcade
-titleLabel.Text = "LARDYLAN COPY AVATAR V2"
+titleLabel.Text = "LARDYLAN COPY AVATAR V3"
 titleLabel.TextColor3 = Color3.fromRGB(255, 246, 214)
 titleLabel.TextScaled = true
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -993,8 +1025,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local St = getgenv().LardylanScriptState
 
-local VALID_KEY = "AIMBOT_9o6hib662jbbb_jabasin"
-local DISCORD_LINK = "https://discord.gg/q8xChyNpa"
+local GET_KEY_LINK = "https://lardylan.netlify.app/395786668/Script/LardylanCopyAvatarV2.com"
 
 local keyGui = Instance.new("ScreenGui")
 keyGui.Name = "LardylanAimbotKeyGui"
@@ -1134,46 +1165,6 @@ rainbowGrad.Color = ColorSequence.new({
 })
 rainbowGrad.Parent = floatAimbotBtn
 
-RunService.RenderStepped:Connect(function(dt)
-	if floatAimbotBtn.Visible then
-		rainbowGrad.Rotation = (rainbowGrad.Rotation + dt * 110) % 360
-	end
-end)
-
-local function positionKeyFrameToLeft()
-	if St.MainGuiFrame and St.MainGuiFrame.Parent then
-		local mainPos = St.MainGuiFrame.AbsolutePosition
-		local mainSize = St.MainGuiFrame.AbsoluteSize
-		keyFrame.Position = UDim2.new(0, math.max(8, mainPos.X - keyFrame.AbsoluteSize.X - 10), 0, mainPos.Y)
-		if mainSize.X == 0 then
-			keyFrame.Position = UDim2.new(0.5, -345, 0.16, 0)
-		end
-	end
-end
-
-if St.AimbotMenuButton then
-	St.AimbotMenuButton.MouseButton1Click:Connect(function()
-		if St.aimbotUnlocked then
-			floatAimbotBtn.Visible = true
-			return
-		end
-		positionKeyFrameToLeft()
-		keyFrame.Visible = not keyFrame.Visible
-	end)
-end
-
-getKeyBtn.MouseButton1Click:Connect(function()
-	if typeof(setclipboard) == "function" then
-		pcall(function()
-			setclipboard(DISCORD_LINK)
-		end)
-	end
-	local oldText = getKeyLabel.Text
-	getKeyLabel.Text = "COPIADO"
-	task.wait(1.3)
-	getKeyLabel.Text = oldText
-end)
-
 local fovGui = Instance.new("ScreenGui")
 fovGui.Name = "LardylanFovCircleGui"
 fovGui.ResetOnSpawn = false
@@ -1249,6 +1240,17 @@ local function getClosestEnemyHeadInFov(cam, centerScreen)
 end
 
 local function setAimbotState(enabled)
+	if enabled and not St.isAimbotKeyValid() then
+		St.aimbotEnabled = false
+		fovCircle.Visible = false
+		floatAimbotBtn.Visible = false
+		if St.aimbotConnection then
+			St.aimbotConnection:Disconnect()
+			St.aimbotConnection = nil
+		end
+		return
+	end
+
 	St.aimbotEnabled = enabled
 	fovCircle.Visible = enabled
 
@@ -1261,7 +1263,17 @@ local function setAimbotState(enabled)
 
 	if enabled then
 		St.aimbotConnection = RunService.RenderStepped:Connect(function(dt)
+			if not St.isAimbotKeyValid() then
+				setAimbotState(false)
+				keyBox.Text = ""
+				keyBox.PlaceholderText = "KEY VENCIDA (24H)"
+				keyFrame.Visible = true
+				return
+			end
+
+			rainbowGrad.Rotation = (rainbowGrad.Rotation + dt * 110) % 360
 			fovRainbow.Rotation = (fovRainbow.Rotation + dt * 130) % 360
+
 			local cam = Workspace.CurrentCamera
 			if not cam then return end
 
@@ -1278,10 +1290,57 @@ local function setAimbotState(enabled)
 	end
 end
 
+RunService.RenderStepped:Connect(function(dt)
+	if floatAimbotBtn.Visible then
+		rainbowGrad.Rotation = (rainbowGrad.Rotation + dt * 110) % 360
+		if not St.isAimbotKeyValid() then
+			setAimbotState(false)
+			keyBox.Text = ""
+			keyBox.PlaceholderText = "KEY VENCIDA (24H)"
+		end
+	end
+end)
+
+local function positionKeyFrameToLeft()
+	if St.MainGuiFrame and St.MainGuiFrame.Parent then
+		local mainPos = St.MainGuiFrame.AbsolutePosition
+		local mainSize = St.MainGuiFrame.AbsoluteSize
+		keyFrame.Position = UDim2.new(0, math.max(8, mainPos.X - keyFrame.AbsoluteSize.X - 10), 0, mainPos.Y)
+		if mainSize.X == 0 then
+			keyFrame.Position = UDim2.new(0.5, -345, 0.16, 0)
+		end
+	end
+end
+
+if St.AimbotMenuButton then
+	St.AimbotMenuButton.MouseButton1Click:Connect(function()
+		if St.isAimbotKeyValid() then
+			floatAimbotBtn.Visible = true
+			floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+			return
+		end
+		floatAimbotBtn.Visible = false
+		positionKeyFrameToLeft()
+		keyFrame.Visible = not keyFrame.Visible
+	end)
+end
+
+getKeyBtn.MouseButton1Click:Connect(function()
+	if typeof(setclipboard) == "function" then
+		pcall(function()
+			setclipboard(GET_KEY_LINK)
+		end)
+	end
+	local oldText = getKeyLabel.Text
+	getKeyLabel.Text = "COPIADO"
+	task.wait(1.3)
+	getKeyLabel.Text = oldText
+end)
+
 local function validateKeyInput()
 	local entered = tostring(keyBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if entered == VALID_KEY then
-		St.aimbotUnlocked = true
+	if entered == St.aimbotKeyValue then
+		St.activateAimbotKey()
 		keyFrame.Visible = false
 		floatAimbotBtn.Visible = true
 		floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
@@ -1300,10 +1359,15 @@ keyBox.FocusLost:Connect(function(enterPressed)
 end)
 
 keyBox:GetPropertyChangedSignal("Text"):Connect(function()
-	if keyBox.Text == VALID_KEY then
+	if keyBox.Text == St.aimbotKeyValue then
 		validateKeyInput()
 	end
 end)
+
+if St.isAimbotKeyValid() then
+	floatAimbotBtn.Visible = true
+	floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+end
 
 local dragging = false
 local moved = false
@@ -1363,8 +1427,10 @@ player.CharacterAdded:Connect(function()
 	if St.zombieActive or St.vampireActive then
 		St.refreshActiveAnimations()
 	end
-	if St.aimbotEnabled then
+	if St.aimbotEnabled and St.isAimbotKeyValid() then
 		setAimbotState(true)
+	else
+		setAimbotState(false)
 	end
 	if St.onAnimStateChanged then
 		St.onAnimStateChanged()
