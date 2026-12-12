@@ -1,0 +1,2 @@
+# NexxuzHub
+Script all
