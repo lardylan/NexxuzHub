@@ -5,6 +5,7 @@ local AIMBOT_KEY_DURATION_SECONDS = AIMBOT_KEY_DURATION_HOURS * 3600
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local InsertService = game:GetService("InsertService")
+local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -21,9 +22,26 @@ end
 if playerGui:FindFirstChild("LardylanFovCircleGui") then
 	playerGui.LardylanFovCircleGui:Destroy()
 end
+if playerGui:FindFirstChild("LardylanMusicB3Gui") then
+	playerGui.LardylanMusicB3Gui:Destroy()
+end
 
 getgenv().LardylanScriptState = getgenv().LardylanScriptState or {}
 local PrevSt = getgenv().LardylanScriptState
+
+if PrevSt.boomboxSound then
+	pcall(function()
+		PrevSt.boomboxSound:Destroy()
+	end)
+end
+if PrevSt.boomboxPart then
+	pcall(function()
+		PrevSt.boomboxPart:Destroy()
+	end)
+end
+if PrevSt.boomboxProximityConn then
+	PrevSt.boomboxProximityConn:Disconnect()
+end
 
 getgenv().LardylanScriptState = {
 	zombieActive = false,
@@ -43,6 +61,14 @@ getgenv().LardylanScriptState = {
 	aimbotEnabled = false,
 	aimbotConnection = nil,
 	fovRadius = 120,
+	musicId = "",
+	musicVolume = 0.8,
+	musicSpeed = 1.0,
+	musicPlaying = false,
+	musicReachRadius = 35,
+	boomboxSound = nil,
+	boomboxPart = nil,
+	boomboxProximityConn = nil,
 	ZOMBIE_ANIMS = {
 		idle1 = "rbxassetid://616158929",
 		idle2 = "rbxassetid://616160636",
@@ -90,6 +116,124 @@ getgenv().LardylanScriptState = {
 }
 
 local St = getgenv().LardylanScriptState
+
+function St.normalizeSoundId(rawId)
+	local digits = tostring(rawId or ""):match("%d+")
+	if not digits or digits == "" then
+		return nil
+	end
+	return "rbxassetid://" .. digits
+end
+
+function St.ensureBoomboxEmitter()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+
+	if not St.boomboxPart or not St.boomboxPart.Parent then
+		local p = Instance.new("Part")
+		p.Name = "LardylanBoomboxEmitter"
+		p.Size = Vector3.new(1, 1, 1)
+		p.Transparency = 1
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.Massless = true
+		p.Anchored = false
+		p.Parent = workspace
+		St.boomboxPart = p
+	end
+
+	if root then
+		St.boomboxPart.CFrame = root.CFrame
+	end
+
+	if not St.boomboxSound or not St.boomboxSound.Parent then
+		local s = Instance.new("Sound")
+		s.Name = "LardylanMusicB3Sound"
+		s.Looped = true
+		s.Volume = St.musicVolume
+		s.PlaybackSpeed = St.musicSpeed
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance = 8
+		s.RollOffMaxDistance = St.musicReachRadius
+		s.Parent = St.boomboxPart
+		St.boomboxSound = s
+	end
+
+	if not St.boomboxProximityConn then
+		St.boomboxProximityConn = RunService.Heartbeat:Connect(function()
+			local c = player.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if St.boomboxPart and St.boomboxPart.Parent and r then
+				St.boomboxPart.CFrame = r.CFrame
+			end
+			if St.boomboxSound and St.boomboxSound.Parent then
+				St.boomboxSound.RollOffMaxDistance = St.musicReachRadius
+				if St.musicPlaying and St.musicId ~= "" then
+					local anyNear = false
+					if r then
+						for _, other in ipairs(Players:GetPlayers()) do
+							if other ~= player and other.Character then
+								local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
+								if oRoot and (oRoot.Position - r.Position).Magnitude <= St.musicReachRadius then
+									anyNear = true
+									break
+								end
+							end
+						end
+					end
+					St.boomboxSound.Volume = anyNear and math.clamp(St.musicVolume * 1.15, 0, 2) or St.musicVolume
+				end
+			end
+		end)
+	end
+
+	return St.boomboxSound
+end
+
+function St.playBoomboxMusic(rawId)
+	local formatted = St.normalizeSoundId(rawId)
+	if not formatted then
+		return false, "ID invalida"
+	end
+	St.musicId = formatted
+	local snd = St.ensureBoomboxEmitter()
+	snd.SoundId = formatted
+	snd.Volume = St.musicVolume
+	snd.PlaybackSpeed = St.musicSpeed
+	snd.Looped = true
+	St.musicPlaying = true
+	pcall(function()
+		snd:Play()
+	end)
+	return true, "Reproduciendo"
+end
+
+function St.stopBoomboxMusic()
+	St.musicPlaying = false
+	if St.boomboxSound then
+		pcall(function()
+			St.boomboxSound:Stop()
+		end)
+	end
+	return true, "Detenida"
+end
+
+function St.setBoomboxVolume(val)
+	St.musicVolume = math.clamp( tonumber(val) or 0.8, 0, 2 )
+	if St.boomboxSound then
+		St.boomboxSound.Volume = St.musicVolume
+	end
+	return St.musicVolume
+end
+
+function St.setBoomboxSpeed(val)
+	St.musicSpeed = math.clamp( tonumber(val) or 1.0, 0.25, 2.5 )
+	if St.boomboxSound then
+		St.boomboxSound.PlaybackSpeed = St.musicSpeed
+	end
+	return St.musicSpeed
+end
 
 function St.isAimbotKeyValid()
 	if not St.aimbotKeyExpiresAt then
@@ -671,7 +815,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local St = getgenv().LardylanScriptState
 
-local EXPANDED_HEIGHT = 304
+local EXPANDED_HEIGHT = 338
 local COLLAPSED_HEIGHT = 38
 local minimized = false
 local isAnimating = false
@@ -685,7 +829,7 @@ screenGui.Parent = playerGui
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainFrame"
 mainFrame.Size = UDim2.new(0, 222, 0, EXPANDED_HEIGHT)
-mainFrame.Position = UDim2.new(0.5, -111, 0.16, 0)
+mainFrame.Position = UDim2.new(0.5, -111, 0.14, 0)
 mainFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
 mainFrame.BorderSizePixel = 0
 mainFrame.ClipsDescendants = true
@@ -847,6 +991,22 @@ local boyShoulderCorner = Instance.new("UICorner")
 boyShoulderCorner.CornerRadius = UDim.new(0, 10)
 boyShoulderCorner.Parent = boyShoulderBtn
 
+local boomboxBtn = Instance.new("TextButton")
+boomboxBtn.Name = "BoomboxButton"
+boomboxBtn.Size = UDim2.new(1, -20, 0, 28)
+boomboxBtn.Position = UDim2.new(0, 10, 0, 130)
+boomboxBtn.BackgroundColor3 = Color3.fromRGB(112, 34, 198)
+boomboxBtn.BorderSizePixel = 0
+boomboxBtn.Font = Enum.Font.Arcade
+boomboxBtn.Text = "bombox"
+boomboxBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+boomboxBtn.TextScaled = true
+boomboxBtn.Parent = bodyHolder
+
+local boomboxCorner = Instance.new("UICorner")
+boomboxCorner.CornerRadius = UDim.new(0, 10)
+boomboxCorner.Parent = boomboxBtn
+
 local function updateAnimButtonsUI()
 	if St.zombieActive then
 		zombieBtn.BackgroundColor3 = Color3.fromRGB(28, 168, 78)
@@ -899,7 +1059,7 @@ end)
 local userBox = Instance.new("TextBox")
 userBox.Name = "UserInputBox"
 userBox.Size = UDim2.new(1, -20, 0, 28)
-userBox.Position = UDim2.new(0, 10, 0, 132)
+userBox.Position = UDim2.new(0, 10, 0, 164)
 userBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
 userBox.BorderSizePixel = 0
 userBox.ClearTextOnFocus = false
@@ -918,7 +1078,7 @@ boxCorner.Parent = userBox
 local copyBtn = Instance.new("TextButton")
 copyBtn.Name = "CopyButton"
 copyBtn.Size = UDim2.new(1, -20, 0, 28)
-copyBtn.Position = UDim2.new(0, 10, 0, 165)
+copyBtn.Position = UDim2.new(0, 10, 0, 197)
 copyBtn.BackgroundColor3 = Color3.fromRGB(185, 35, 45)
 copyBtn.BorderSizePixel = 0
 copyBtn.Font = Enum.Font.Arcade
@@ -1014,6 +1174,418 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
+local musicGui = Instance.new("ScreenGui")
+musicGui.Name = "LardylanMusicB3Gui"
+musicGui.ResetOnSpawn = false
+musicGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+musicGui.Parent = playerGui
+
+local musicFrame = Instance.new("Frame")
+musicFrame.Name = "MusicB3Frame"
+musicFrame.Size = UDim2.new(0, 232, 0, 236)
+musicFrame.Position = UDim2.new(0.5, 126, 0.16, 0)
+musicFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
+musicFrame.BorderSizePixel = 0
+musicFrame.Visible = false
+musicFrame.Active = true
+musicFrame.Parent = musicGui
+
+local musicCorner = Instance.new("UICorner")
+musicCorner.CornerRadius = UDim.new(0, 14)
+musicCorner.Parent = musicFrame
+
+local musicStroke = Instance.new("UIStroke")
+musicStroke.Color = Color3.fromRGB(255, 204, 72)
+musicStroke.Thickness = 2
+musicStroke.Parent = musicFrame
+
+local musicGrad = Instance.new("UIGradient")
+musicGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(125, 18, 28)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 72, 38)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(145, 24, 34)),
+})
+musicGrad.Rotation = 135
+musicGrad.Parent = musicFrame
+
+local musicHeader = Instance.new("Frame")
+musicHeader.Name = "MusicHeader"
+musicHeader.Size = UDim2.new(1, 0, 0, 32)
+musicHeader.Position = UDim2.new(0, 0, 0, 5)
+musicHeader.BackgroundTransparency = 1
+musicHeader.Parent = musicFrame
+
+local musicTitle = Instance.new("TextLabel")
+musicTitle.Name = "MusicTitle"
+musicTitle.Size = UDim2.new(1, -38, 1, 0)
+musicTitle.Position = UDim2.new(0, 8, 0, 0)
+musicTitle.BackgroundTransparency = 1
+musicTitle.Font = Enum.Font.Arcade
+musicTitle.Text = "music B3 universal"
+musicTitle.TextColor3 = Color3.fromRGB(255, 246, 214)
+musicTitle.TextScaled = true
+musicTitle.TextXAlignment = Enum.TextXAlignment.Left
+musicTitle.Parent = musicHeader
+
+local closeMusicBtn = Instance.new("TextButton")
+closeMusicBtn.Name = "CloseMusicButton"
+closeMusicBtn.Size = UDim2.new(0, 24, 0, 24)
+closeMusicBtn.Position = UDim2.new(1, -28, 0.5, -12)
+closeMusicBtn.BackgroundColor3 = Color3.fromRGB(190, 32, 42)
+closeMusicBtn.BorderSizePixel = 0
+closeMusicBtn.Font = Enum.Font.Arcade
+closeMusicBtn.Text = "X"
+closeMusicBtn.TextColor3 = Color3.fromRGB(255, 250, 220)
+closeMusicBtn.TextScaled = true
+closeMusicBtn.Parent = musicHeader
+
+local closeMusicCorner = Instance.new("UICorner")
+closeMusicCorner.CornerRadius = UDim.new(0, 7)
+closeMusicCorner.Parent = closeMusicBtn
+
+local reopenMusicBtn = Instance.new("TextButton")
+reopenMusicBtn.Name = "ReopenMusicButton"
+reopenMusicBtn.Size = UDim2.new(0, 132, 0, 30)
+reopenMusicBtn.Position = UDim2.new(0.5, -66, 0.84, 0)
+reopenMusicBtn.BackgroundColor3 = Color3.fromRGB(112, 34, 198)
+reopenMusicBtn.BorderSizePixel = 0
+reopenMusicBtn.Font = Enum.Font.Arcade
+reopenMusicBtn.Text = "music B3 universal"
+reopenMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+reopenMusicBtn.TextScaled = true
+reopenMusicBtn.Visible = false
+reopenMusicBtn.Active = true
+reopenMusicBtn.Parent = musicGui
+
+local reopenCorner = Instance.new("UICorner")
+reopenCorner.CornerRadius = UDim.new(0, 10)
+reopenCorner.Parent = reopenMusicBtn
+
+local musicIdBox = Instance.new("TextBox")
+musicIdBox.Name = "MusicIdInputBox"
+musicIdBox.Size = UDim2.new(1, -20, 0, 30)
+musicIdBox.Position = UDim2.new(0, 10, 0, 42)
+musicIdBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+musicIdBox.BorderSizePixel = 0
+musicIdBox.ClearTextOnFocus = false
+musicIdBox.Font = Enum.Font.Arcade
+musicIdBox.PlaceholderText = "introduzca el ID de la música"
+musicIdBox.Text = ""
+musicIdBox.PlaceholderColor3 = Color3.fromRGB(175, 205, 180)
+musicIdBox.TextColor3 = Color3.fromRGB(255, 250, 230)
+musicIdBox.TextScaled = true
+musicIdBox.Parent = musicFrame
+
+local musicIdCorner = Instance.new("UICorner")
+musicIdCorner.CornerRadius = UDim.new(0, 8)
+musicIdCorner.Parent = musicIdBox
+
+local playMusicBtn = Instance.new("TextButton")
+playMusicBtn.Name = "PlayMusicButton"
+playMusicBtn.Size = UDim2.new(0.5, -13, 0, 30)
+playMusicBtn.Position = UDim2.new(0, 10, 0, 78)
+playMusicBtn.BackgroundColor3 = Color3.fromRGB(28, 168, 78)
+playMusicBtn.BorderSizePixel = 0
+playMusicBtn.Font = Enum.Font.Arcade
+playMusicBtn.Text = "producir música"
+playMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+playMusicBtn.TextScaled = true
+playMusicBtn.Parent = musicFrame
+
+local playMusicCorner = Instance.new("UICorner")
+playMusicCorner.CornerRadius = UDim.new(0, 8)
+playMusicCorner.Parent = playMusicBtn
+
+local stopMusicBtn = Instance.new("TextButton")
+stopMusicBtn.Name = "StopMusicButton"
+stopMusicBtn.Size = UDim2.new(0.5, -13, 0, 30)
+stopMusicBtn.Position = UDim2.new(0.5, 3, 0, 78)
+stopMusicBtn.BackgroundColor3 = Color3.fromRGB(185, 35, 45)
+stopMusicBtn.BorderSizePixel = 0
+stopMusicBtn.Font = Enum.Font.Arcade
+stopMusicBtn.Text = "stop música"
+stopMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stopMusicBtn.TextScaled = true
+stopMusicBtn.Parent = musicFrame
+
+local stopMusicCorner = Instance.new("UICorner")
+stopMusicCorner.CornerRadius = UDim.new(0, 8)
+stopMusicCorner.Parent = stopMusicBtn
+
+local volRow = Instance.new("Frame")
+volRow.Name = "VolumeRow"
+volRow.Size = UDim2.new(1, -20, 0, 34)
+volRow.Position = UDim2.new(0, 10, 0, 115)
+volRow.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+volRow.BorderSizePixel = 0
+volRow.Parent = musicFrame
+
+local volRowCorner = Instance.new("UICorner")
+volRowCorner.CornerRadius = UDim.new(0, 8)
+volRowCorner.Parent = volRow
+
+local volDownBtn = Instance.new("TextButton")
+volDownBtn.Name = "VolDownButton"
+volDownBtn.Size = UDim2.new(0, 34, 1, -6)
+volDownBtn.Position = UDim2.new(0, 3, 0, 3)
+volDownBtn.BackgroundColor3 = Color3.fromRGB(185, 35, 45)
+volDownBtn.BorderSizePixel = 0
+volDownBtn.Font = Enum.Font.Arcade
+volDownBtn.Text = "-"
+volDownBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+volDownBtn.TextScaled = true
+volDownBtn.Parent = volRow
+
+local volDownCorner = Instance.new("UICorner")
+volDownCorner.CornerRadius = UDim.new(0, 6)
+volDownCorner.Parent = volDownBtn
+
+local volToggleBtn = Instance.new("TextButton")
+volToggleBtn.Name = "VolToggleButton"
+volToggleBtn.Size = UDim2.new(1, -80, 1, -6)
+volToggleBtn.Position = UDim2.new(0, 40, 0, 3)
+volToggleBtn.BackgroundColor3 = Color3.fromRGB(36, 58, 44)
+volToggleBtn.BorderSizePixel = 0
+volToggleBtn.Font = Enum.Font.Arcade
+volToggleBtn.Text = "VOL: 80%"
+volToggleBtn.TextColor3 = Color3.fromRGB(255, 250, 225)
+volToggleBtn.TextScaled = true
+volToggleBtn.Parent = volRow
+
+local volToggleCorner = Instance.new("UICorner")
+volToggleCorner.CornerRadius = UDim.new(0, 6)
+volToggleCorner.Parent = volToggleBtn
+
+local volUpBtn = Instance.new("TextButton")
+volUpBtn.Name = "VolUpButton"
+volUpBtn.Size = UDim2.new(0, 34, 1, -6)
+volUpBtn.Position = UDim2.new(1, -37, 0, 3)
+volUpBtn.BackgroundColor3 = Color3.fromRGB(28, 168, 78)
+volUpBtn.BorderSizePixel = 0
+volUpBtn.Font = Enum.Font.Arcade
+volUpBtn.Text = "+"
+volUpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+volUpBtn.TextScaled = true
+volUpBtn.Parent = volRow
+
+local volUpCorner = Instance.new("UICorner")
+volUpCorner.CornerRadius = UDim.new(0, 6)
+volUpCorner.Parent = volUpBtn
+
+local speedRow = Instance.new("Frame")
+speedRow.Name = "SpeedRow"
+speedRow.Size = UDim2.new(1, -20, 0, 34)
+speedRow.Position = UDim2.new(0, 10, 0, 155)
+speedRow.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+speedRow.BorderSizePixel = 0
+speedRow.Parent = musicFrame
+
+local speedRowCorner = Instance.new("UICorner")
+speedRowCorner.CornerRadius = UDim.new(0, 8)
+speedRowCorner.Parent = speedRow
+
+local speedDownBtn = Instance.new("TextButton")
+speedDownBtn.Name = "SpeedDownButton"
+speedDownBtn.Size = UDim2.new(0, 34, 1, -6)
+speedDownBtn.Position = UDim2.new(0, 3, 0, 3)
+speedDownBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 255)
+speedDownBtn.BorderSizePixel = 0
+speedDownBtn.Font = Enum.Font.Arcade
+speedDownBtn.Text = "<"
+speedDownBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedDownBtn.TextScaled = true
+speedDownBtn.Parent = speedRow
+
+local speedDownCorner = Instance.new("UICorner")
+speedDownCorner.CornerRadius = UDim.new(0, 6)
+speedDownCorner.Parent = speedDownBtn
+
+local speedLabelBtn = Instance.new("TextButton")
+speedLabelBtn.Name = "SpeedLabelButton"
+speedLabelBtn.Size = UDim2.new(1, -80, 1, -6)
+speedLabelBtn.Position = UDim2.new(0, 40, 0, 3)
+speedLabelBtn.BackgroundColor3 = Color3.fromRGB(36, 58, 44)
+speedLabelBtn.BorderSizePixel = 0
+speedLabelBtn.Font = Enum.Font.Arcade
+speedLabelBtn.Text = "VEL: 1.0X"
+speedLabelBtn.TextColor3 = Color3.fromRGB(255, 250, 225)
+speedLabelBtn.TextScaled = true
+speedLabelBtn.Parent = speedRow
+
+local speedLabelCorner = Instance.new("UICorner")
+speedLabelCorner.CornerRadius = UDim.new(0, 6)
+speedLabelCorner.Parent = speedLabelBtn
+
+local speedUpBtn = Instance.new("TextButton")
+speedUpBtn.Name = "SpeedUpButton"
+speedUpBtn.Size = UDim2.new(0, 34, 1, -6)
+speedUpBtn.Position = UDim2.new(1, -37, 0, 3)
+speedUpBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 255)
+speedUpBtn.BorderSizePixel = 0
+speedUpBtn.Font = Enum.Font.Arcade
+speedUpBtn.Text = ">"
+speedUpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+speedUpBtn.TextScaled = true
+speedUpBtn.Parent = speedRow
+
+local speedUpCorner = Instance.new("UICorner")
+speedUpCorner.CornerRadius = UDim.new(0, 6)
+speedUpCorner.Parent = speedUpBtn
+
+local musicStatusLabel = Instance.new("TextLabel")
+musicStatusLabel.Name = "MusicStatusLabel"
+musicStatusLabel.Size = UDim2.new(1, -20, 0, 22)
+musicStatusLabel.Position = UDim2.new(0, 10, 1, -28)
+musicStatusLabel.BackgroundTransparency = 1
+musicStatusLabel.Font = Enum.Font.Arcade
+musicStatusLabel.Text = "RADIO: 35 STUD"
+musicStatusLabel.TextColor3 = Color3.fromRGB(165, 220, 180)
+musicStatusLabel.TextScaled = true
+musicStatusLabel.Parent = musicFrame
+
+local function refreshMusicControlsUI()
+	local pct = math.floor((St.musicVolume / 2) * 100 + 0.5)
+	volToggleBtn.Text = "VOL: " .. tostring(pct) .. "%"
+	speedLabelBtn.Text = string.format("VEL: %.1fX", St.musicSpeed)
+	if St.musicPlaying then
+		musicStatusLabel.Text = "MUSICA: ON"
+		musicStatusLabel.TextColor3 = Color3.fromRGB(110, 255, 155)
+	else
+		musicStatusLabel.Text = "RADIO: 35 STUD"
+		musicStatusLabel.TextColor3 = Color3.fromRGB(165, 220, 180)
+	end
+end
+
+local function positionMusicFrameBesideMain()
+	local mainPos = mainFrame.AbsolutePosition
+	local mainSize = mainFrame.AbsoluteSize
+	local targetX = mainPos.X + mainSize.X + 12
+	if mainSize.X == 0 then
+		musicFrame.Position = UDim2.new(0.5, 126, 0.16, 0)
+		return
+	end
+	if targetX + musicFrame.AbsoluteSize.X > workspace.CurrentCamera.ViewportSize.X - 8 then
+		targetX = math.max(8, mainPos.X - musicFrame.AbsoluteSize.X - 12)
+	end
+	musicFrame.Position = UDim2.new(0, targetX, 0, math.max(8, mainPos.Y))
+end
+
+boomboxBtn.MouseButton1Click:Connect(function()
+	reopenMusicBtn.Visible = false
+	if not musicFrame.Visible then
+		positionMusicFrameBesideMain()
+		musicFrame.Visible = true
+	else
+		musicFrame.Visible = not musicFrame.Visible
+	end
+end)
+
+closeMusicBtn.MouseButton1Click:Connect(function()
+	musicFrame.Visible = false
+	reopenMusicBtn.Visible = true
+end)
+
+reopenMusicBtn.MouseButton1Click:Connect(function()
+	reopenMusicBtn.Visible = false
+	positionMusicFrameBesideMain()
+	musicFrame.Visible = true
+end)
+
+playMusicBtn.MouseButton1Click:Connect(function()
+	local chosen = musicIdBox.Text
+	if chosen == "" and St.musicId ~= "" then
+		chosen = St.musicId
+	end
+	local ok, msg = St.playBoomboxMusic(chosen)
+	local prev = playMusicBtn.Text
+	playMusicBtn.Text = msg
+	refreshMusicControlsUI()
+	task.wait(1.1)
+	playMusicBtn.Text = prev
+end)
+
+stopMusicBtn.MouseButton1Click:Connect(function()
+	local ok, msg = St.stopBoomboxMusic()
+	local prev = stopMusicBtn.Text
+	stopMusicBtn.Text = msg
+	refreshMusicControlsUI()
+	task.wait(1.1)
+	stopMusicBtn.Text = prev
+end)
+
+volDownBtn.MouseButton1Click:Connect(function()
+	St.setBoomboxVolume(St.musicVolume - 0.2)
+	refreshMusicControlsUI()
+end)
+
+volUpBtn.MouseButton1Click:Connect(function()
+	St.setBoomboxVolume(St.musicVolume + 0.2)
+	refreshMusicControlsUI()
+end)
+
+volToggleBtn.MouseButton1Click:Connect(function()
+	if St.musicVolume > 0.05 then
+		St.setBoomboxVolume(0)
+	else
+		St.setBoomboxVolume(0.8)
+	end
+	refreshMusicControlsUI()
+end)
+
+speedDownBtn.MouseButton1Click:Connect(function()
+	St.setBoomboxSpeed(St.musicSpeed - 0.2)
+	refreshMusicControlsUI()
+end)
+
+speedUpBtn.MouseButton1Click:Connect(function()
+	St.setBoomboxSpeed(St.musicSpeed + 0.2)
+	refreshMusicControlsUI()
+end)
+
+speedLabelBtn.MouseButton1Click:Connect(function()
+	St.setBoomboxSpeed(1.0)
+	refreshMusicControlsUI()
+end)
+
+local mDragging = false
+local mDragInput = nil
+local mDragStart = nil
+local mStartPos = nil
+
+musicFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		mDragging = true
+		mDragStart = input.Position
+		mStartPos = musicFrame.Position
+
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				mDragging = false
+			end
+		end)
+	end
+end)
+
+musicFrame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+		mDragInput = input
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if input == mDragInput and mDragging then
+		local delta = input.Position - mDragStart
+		musicFrame.Position = UDim2.new(
+			mStartPos.X.Scale,
+			mStartPos.X.Offset + delta.X,
+			mStartPos.Y.Scale,
+			mStartPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+refreshMusicControlsUI()
+
 St.MainGuiFrame = mainFrame
 St.AimbotMenuButton = aimbotBtn
 local Players = game:GetService("Players")
@@ -1025,7 +1597,8 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local St = getgenv().LardylanScriptState
 
-local GET_KEY_LINK = "https://lardylan.netlify.app/395786668/Script/LardylanCopyAvatarV2.com"
+local GET_KEY_LINK = "https://larwe.netlify.app/m84jmry/Linkvertise/getkey.net"
+local HEADER_KEY_IMAGE = "rbxthumb://type=Asset&id=76651717199740&w=420&h=420"
 
 local keyGui = Instance.new("ScreenGui")
 keyGui.Name = "LardylanAimbotKeyGui"
@@ -1035,8 +1608,8 @@ keyGui.Parent = playerGui
 
 local keyFrame = Instance.new("Frame")
 keyFrame.Name = "KeyFrame"
-keyFrame.Size = UDim2.new(0, 222, 0, 148)
-keyFrame.Position = UDim2.new(0.5, -345, 0.16, 0)
+keyFrame.Size = UDim2.new(0, 222, 0, 158)
+keyFrame.Position = UDim2.new(0.5, -345, 0.14, 0)
 keyFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
 keyFrame.BorderSizePixel = 0
 keyFrame.Visible = false
@@ -1061,21 +1634,29 @@ keyGrad.Color = ColorSequence.new({
 keyGrad.Rotation = 135
 keyGrad.Parent = keyFrame
 
-local keyTitle = Instance.new("TextLabel")
-keyTitle.Name = "AimbotKeyTitle"
-keyTitle.Size = UDim2.new(1, -12, 0, 26)
-keyTitle.Position = UDim2.new(0, 6, 0, 8)
-keyTitle.BackgroundTransparency = 1
-keyTitle.Font = Enum.Font.Arcade
-keyTitle.Text = "AIMBOT KEY"
-keyTitle.TextColor3 = Color3.fromRGB(255, 246, 214)
-keyTitle.TextScaled = true
-keyTitle.Parent = keyFrame
+local keyHeaderImgBtn = Instance.new("ImageButton")
+keyHeaderImgBtn.Name = "AimbotKeyHeaderImageButton"
+keyHeaderImgBtn.Size = UDim2.new(0, 38, 0, 38)
+keyHeaderImgBtn.Position = UDim2.new(0.5, -19, 0, 6)
+keyHeaderImgBtn.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+keyHeaderImgBtn.BorderSizePixel = 0
+keyHeaderImgBtn.Image = HEADER_KEY_IMAGE
+keyHeaderImgBtn.ScaleType = Enum.ScaleType.Crop
+keyHeaderImgBtn.Parent = keyFrame
+
+local keyHeaderImgCorner = Instance.new("UICorner")
+keyHeaderImgCorner.CornerRadius = UDim.new(1, 0)
+keyHeaderImgCorner.Parent = keyHeaderImgBtn
+
+local keyHeaderImgStroke = Instance.new("UIStroke")
+keyHeaderImgStroke.Color = Color3.fromRGB(255, 204, 72)
+keyHeaderImgStroke.Thickness = 1.5
+keyHeaderImgStroke.Parent = keyHeaderImgBtn
 
 local keyBox = Instance.new("TextBox")
 keyBox.Name = "KeyInputBox"
 keyBox.Size = UDim2.new(1, -20, 0, 34)
-keyBox.Position = UDim2.new(0, 10, 0, 42)
+keyBox.Position = UDim2.new(0, 10, 0, 50)
 keyBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
 keyBox.BorderSizePixel = 0
 keyBox.ClearTextOnFocus = false
@@ -1094,7 +1675,7 @@ keyBoxCorner.Parent = keyBox
 local getKeyBtn = Instance.new("TextButton")
 getKeyBtn.Name = "GetKeyButton"
 getKeyBtn.Size = UDim2.new(1, -20, 0, 34)
-getKeyBtn.Position = UDim2.new(0, 10, 0, 86)
+getKeyBtn.Position = UDim2.new(0, 10, 0, 94)
 getKeyBtn.BackgroundColor3 = Color3.fromRGB(88, 101, 242)
 getKeyBtn.BorderSizePixel = 0
 getKeyBtn.Text = ""
@@ -1120,7 +1701,7 @@ getKeyLabel.Size = UDim2.new(1, -40, 1, 0)
 getKeyLabel.Position = UDim2.new(0, 36, 0, 0)
 getKeyLabel.BackgroundTransparency = 1
 getKeyLabel.Font = Enum.Font.Arcade
-getKeyLabel.Text = "GET KEY"
+getKeyLabel.Text = "GKey"
 getKeyLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 getKeyLabel.TextScaled = true
 getKeyLabel.Parent = getKeyBtn
@@ -1307,7 +1888,7 @@ local function positionKeyFrameToLeft()
 		local mainSize = St.MainGuiFrame.AbsoluteSize
 		keyFrame.Position = UDim2.new(0, math.max(8, mainPos.X - keyFrame.AbsoluteSize.X - 10), 0, mainPos.Y)
 		if mainSize.X == 0 then
-			keyFrame.Position = UDim2.new(0.5, -345, 0.16, 0)
+			keyFrame.Position = UDim2.new(0.5, -345, 0.14, 0)
 		end
 	end
 end
@@ -1434,5 +2015,9 @@ player.CharacterAdded:Connect(function()
 	end
 	if St.onAnimStateChanged then
 		St.onAnimStateChanged()
+	end
+	if St.musicPlaying and St.musicId ~= "" then
+		task.wait(0.2)
+		St.playBoomboxMusic(St.musicId)
 	end
 end)
