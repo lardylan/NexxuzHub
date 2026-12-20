@@ -1,6 +1,1582 @@
-local Players = game:GetService("Players")
-local player = Players.LocalPlayer
+local AIMBOT_KEY_CONFIG = "AIMBOT_LARDYLAN_V3_9v4k8fp8n9p_jhjui24"
+local AIMBOT_KEY_EXPIRE_TIMESTAMP = os.time({
+	year = 2026,
+	month = 12,
+	day = 20,
+	hour = 23,
+	min = 0,
+	sec = 0,
+})
 
-if player then
-	player:Kick("🛠️Script En Trabajo o esta en revision porfavor vuelva intentarlo mas tarde🔨")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local InsertService = game:GetService("InsertService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+for _, guiName in ipairs({
+	"LardylanCopyAvatarGui",
+	"LardylanAimbotKeyGui",
+	"LardylanAimbotFloatingGui",
+	"LardylanFovCircleGui",
+	"LardylanMusicB3Gui",
+}) do
+	local existing = playerGui:FindFirstChild(guiName)
+	if existing then
+		existing:Destroy()
+	end
 end
+
+getgenv().LardylanScriptState = getgenv().LardylanScriptState or {}
+local PrevSt = getgenv().LardylanScriptState
+
+if PrevSt.boomboxSound then
+	pcall(function() PrevSt.boomboxSound:Destroy() end)
+end
+if PrevSt.boomboxPart then
+	pcall(function() PrevSt.boomboxPart:Destroy() end)
+end
+if PrevSt.boomboxProximityConn then
+	PrevSt.boomboxProximityConn:Disconnect()
+end
+
+getgenv().LardylanScriptState = {
+	zombieActive = false,
+	vampireActive = false,
+	boyShoulderActive = false,
+	boyShoulderAssetId = 113259026648744,
+	lastCopiedUsername = nil,
+	savedAnimateBackup = {},
+	activeVisualClone = nil,
+	cloneSyncConnection = nil,
+	currentCloneTrack = nil,
+	currentCloneAnimKey = nil,
+	aimbotKeyValue = AIMBOT_KEY_CONFIG,
+	aimbotUnlocked = false,
+	aimbotEnabled = false,
+	aimbotConnection = nil,
+	fovRadius = 120,
+	musicId = "",
+	musicVolume = 0.8,
+	musicSpeed = 1.0,
+	musicPlaying = false,
+	musicReachRadius = 35,
+	boomboxSound = nil,
+	boomboxPart = nil,
+	boomboxProximityConn = nil,
+	ZOMBIE_ANIMS = {
+		idle1 = "rbxassetid://616158929",
+		idle2 = "rbxassetid://616160636",
+		walk = "rbxassetid://616168032",
+		run = "rbxassetid://616163682",
+		jump = "rbxassetid://616161997",
+		fall = "rbxassetid://616157476",
+		climb = "rbxassetid://616156119",
+		swim = "rbxassetid://616165109",
+		swimIdle = "rbxassetid://616166655",
+	},
+	VAMPIRE_ANIMS = {
+		idle1 = "rbxassetid://1083445855",
+		idle2 = "rbxassetid://1083450166",
+		walk = "rbxassetid://1083473930",
+		run = "rbxassetid://1083462077",
+		jump = "rbxassetid://1083455352",
+		fall = "rbxassetid://1083443587",
+		climb = "rbxassetid://1083439238",
+		swim = "rbxassetid://1083467268",
+		swimIdle = "rbxassetid://1083465902",
+	},
+	DEFAULT_R15_ANIMS = {
+		idle1 = "rbxassetid://507766666",
+		idle2 = "rbxassetid://507766951",
+		walk = "rbxassetid://507777826",
+		run = "rbxassetid://507767714",
+		jump = "rbxassetid://507765000",
+		fall = "rbxassetid://507767968",
+		climb = "rbxassetid://507765644",
+		swim = "rbxassetid://507768534",
+		swimIdle = "rbxassetid://507768375",
+	},
+	DEFAULT_R6_ANIMS = {
+		idle1 = "rbxassetid://180435571",
+		idle2 = "rbxassetid://180435792",
+		walk = "rbxassetid://180426354",
+		run = "rbxassetid://180426354",
+		jump = "rbxassetid://125750702",
+		fall = "rbxassetid://180436148",
+		climb = "rbxassetid://113608226",
+		swim = "rbxassetid://180426354",
+		swimIdle = "rbxassetid://180435571",
+	},
+}
+
+local St = getgenv().LardylanScriptState
+
+function St.isAimbotKeyExpired()
+	return os.time() >= AIMBOT_KEY_EXPIRE_TIMESTAMP
+end
+
+function St.isAimbotKeyValid()
+	if St.isAimbotKeyExpired() then
+		St.aimbotUnlocked = false
+		return false
+	end
+	return St.aimbotUnlocked == true
+end
+
+function St.activateAimbotKey()
+	if St.isAimbotKeyExpired() then
+		St.aimbotUnlocked = false
+		return false
+	end
+	St.aimbotUnlocked = true
+	return true
+end
+
+function St.normalizeSoundId(rawId)
+	local digits = tostring(rawId or ""):match("%d+")
+	if not digits or digits == "" then return nil end
+	return "rbxassetid://" .. digits
+end
+
+function St.ensureBoomboxEmitter()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+
+	if not St.boomboxPart or not St.boomboxPart.Parent then
+		local p = Instance.new("Part")
+		p.Name = "LardylanBoomboxEmitter"
+		p.Size = Vector3.new(1, 1, 1)
+		p.Transparency = 1
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.Massless = true
+		p.Anchored = false
+		p.Parent = workspace
+		St.boomboxPart = p
+	end
+
+	if root then
+		St.boomboxPart.CFrame = root.CFrame
+	end
+
+	if not St.boomboxSound or not St.boomboxSound.Parent then
+		local s = Instance.new("Sound")
+		s.Name = "LardylanMusicB3Sound"
+		s.Looped = true
+		s.Volume = St.musicVolume
+		s.PlaybackSpeed = St.musicSpeed
+		s.RollOffMode = Enum.RollOffMode.InverseTapered
+		s.RollOffMinDistance = 8
+		s.RollOffMaxDistance = St.musicReachRadius
+		s.Parent = St.boomboxPart
+		St.boomboxSound = s
+	end
+
+	if not St.boomboxProximityConn then
+		St.boomboxProximityConn = RunService.Heartbeat:Connect(function()
+			local c = player.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if St.boomboxPart and St.boomboxPart.Parent and r then
+				St.boomboxPart.CFrame = r.CFrame
+			end
+			if St.boomboxSound and St.boomboxSound.Parent then
+				St.boomboxSound.RollOffMaxDistance = St.musicReachRadius
+				if St.musicPlaying and St.musicId ~= "" then
+					local anyNear = false
+					if r then
+						for _, other in ipairs(Players:GetPlayers()) do
+							if other ~= player and other.Character then
+								local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
+								if oRoot and (oRoot.Position - r.Position).Magnitude <= St.musicReachRadius then
+									anyNear = true
+									break
+								end
+							end
+						end
+					end
+					St.boomboxSound.Volume = anyNear and math.clamp(St.musicVolume * 1.15, 0, 2) or St.musicVolume
+				end
+			end
+		end)
+	end
+
+	return St.boomboxSound
+end
+
+function St.playBoomboxMusic(rawId)
+	local formatted = St.normalizeSoundId(rawId)
+	if not formatted then return false, "ID invalida" end
+	St.musicId = formatted
+	local snd = St.ensureBoomboxEmitter()
+	snd.SoundId = formatted
+	snd.Volume = St.musicVolume
+	snd.PlaybackSpeed = St.musicSpeed
+	snd.Looped = true
+	St.musicPlaying = true
+	pcall(function() snd:Play() end)
+	return true, "Reproduciendo"
+end
+
+function St.stopBoomboxMusic()
+	St.musicPlaying = false
+	if St.boomboxSound then
+		pcall(function() St.boomboxSound:Stop() end)
+	end
+	return true, "Detenida"
+end
+
+function St.setBoomboxVolume(val)
+	St.musicVolume = math.clamp(tonumber(val) or 0.8, 0, 2)
+	if St.boomboxSound then St.boomboxSound.Volume = St.musicVolume end
+	return St.musicVolume
+end
+
+function St.setBoomboxSpeed(val)
+	St.musicSpeed = math.clamp(tonumber(val) or 1.0, 0.25, 2.5)
+	if St.boomboxSound then St.boomboxSound.PlaybackSpeed = St.musicSpeed end
+	return St.musicSpeed
+end
+
+function St.getCharacter()
+	return player.Character or player.CharacterAdded:Wait()
+end
+
+function St.setAnimationId(animObj, newId)
+	if animObj and animObj:IsA("Animation") then animObj.AnimationId = newId end
+end
+
+function St.stopCloneSync()
+	if St.cloneSyncConnection then
+		St.cloneSyncConnection:Disconnect()
+		St.cloneSyncConnection = nil
+	end
+	if St.currentCloneTrack then
+		pcall(function()
+			St.currentCloneTrack:Stop(0.08)
+			St.currentCloneTrack:Destroy()
+		end)
+		St.currentCloneTrack = nil
+	end
+	St.currentCloneAnimKey = nil
+end
+
+function St.getActiveAnimSet(rigType)
+	if St.zombieActive then return St.ZOMBIE_ANIMS end
+	if St.vampireActive then return St.VAMPIRE_ANIMS end
+	if rigType == Enum.HumanoidRigType.R6 then return St.DEFAULT_R6_ANIMS end
+	return St.DEFAULT_R15_ANIMS
+end
+
+function St.playCloneAnimation(dummyHum, animId, key, looped, speedScale)
+	if not dummyHum or not animId or animId == "" then return end
+	if St.currentCloneAnimKey == key and St.currentCloneTrack and St.currentCloneTrack.IsPlaying then
+		if speedScale then
+			pcall(function() St.currentCloneTrack:AdjustSpeed(math.clamp(speedScale, 0.25, 3)) end)
+		end
+		return
+	end
+	if St.currentCloneTrack then
+		pcall(function()
+			St.currentCloneTrack:Stop(0.08)
+			St.currentCloneTrack:Destroy()
+		end)
+		St.currentCloneTrack = nil
+	end
+	local animator = dummyHum:FindFirstChildOfClass("Animator")
+	if not animator then
+		animator = Instance.new("Animator")
+		animator.Parent = dummyHum
+	end
+	local anim = Instance.new("Animation")
+	anim.AnimationId = animId
+	local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
+	anim:Destroy()
+	if ok and track then
+		track.Looped = (looped ~= false)
+		track.Priority = Enum.AnimationPriority.Movement
+		track:Play(0.08)
+		if speedScale then
+			pcall(function() track:AdjustSpeed(math.clamp(speedScale, 0.25, 3)) end)
+		end
+		St.currentCloneTrack = track
+		St.currentCloneAnimKey = key
+	end
+end
+
+function St.getSourcePlayingAnimId(sourceHum)
+	if not sourceHum then return nil end
+	local animator = sourceHum:FindFirstChildOfClass("Animator")
+	if not animator then return nil end
+	local bestTrack, bestWeight = nil, -1
+	for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+		if tr.IsPlaying and tr.Animation and tr.Animation.AnimationId ~= "" then
+			local w = tr.WeightCurrent or 0
+			if tr.Priority == Enum.AnimationPriority.Movement or tr.Priority == Enum.AnimationPriority.Core or tr.Priority == Enum.AnimationPriority.Action then
+				if w >= bestWeight then
+					bestWeight = w
+					bestTrack = tr
+				end
+			end
+		end
+	end
+	if bestTrack then return bestTrack.Animation.AnimationId, bestTrack.Speed end
+	return nil, 1
+end
+
+function St.startCloneSync(char, sourceHum, rootPart, dummy, dummyHum, dummyRoot)
+	St.stopCloneSync()
+	if not char or not sourceHum or not rootPart or not dummy or not dummyHum or not dummyRoot then return end
+	St.cloneSyncConnection = RunService.RenderStepped:Connect(function()
+		if not dummy.Parent or not dummyRoot.Parent or not char.Parent or not rootPart.Parent then
+			St.stopCloneSync()
+			return
+		end
+		dummyHum.PlatformStand = true
+		dummyHum.WalkSpeed = 0
+		dummyHum.JumpPower = 0
+		dummyHum.JumpHeight = 0
+		for _, p in ipairs(dummy:GetDescendants()) do
+			if p:IsA("BasePart") then
+				p.Anchored = false
+				p.CanCollide = false
+				p.AssemblyLinearVelocity = Vector3.zero
+				p.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+		dummyRoot.CFrame = rootPart.CFrame
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") or obj:IsA("Decal") then
+				if obj.Name ~= "HumanoidRootPart" then obj.LocalTransparencyModifier = 1 end
+			elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+				obj.Enabled = false
+			end
+		end
+		local set = St.getActiveAnimSet(dummyHum.RigType)
+		local state = sourceHum:GetState()
+		local speed = rootPart.AssemblyLinearVelocity.Magnitude
+		local moving = sourceHum.MoveDirection.Magnitude > 0.05
+		local prefix = St.zombieActive and "z_" or (St.vampireActive and "v_" or "def_")
+		if St.zombieActive or St.vampireActive then
+			if state == Enum.HumanoidStateType.Swimming then
+				St.playCloneAnimation(dummyHum, moving and speed > 1.0 and set.swim or set.swimIdle, prefix .. "swim", true, 1)
+			elseif state == Enum.HumanoidStateType.Climbing then
+				St.playCloneAnimation(dummyHum, set.climb, prefix .. "climb", true, 1)
+			elseif state == Enum.HumanoidStateType.Jumping then
+				St.playCloneAnimation(dummyHum, set.jump, prefix .. "jump", false, 1)
+			elseif state == Enum.HumanoidStateType.Freefall then
+				St.playCloneAnimation(dummyHum, set.fall, prefix .. "fall", true, 1)
+			else
+				if moving and speed > 14.5 then
+					St.playCloneAnimation(dummyHum, set.run, prefix .. "run", true, 1)
+				elseif moving and speed > 0.6 then
+					St.playCloneAnimation(dummyHum, set.walk, prefix .. "walk", true, 1)
+				else
+					St.playCloneAnimation(dummyHum, set.idle1, prefix .. "idle", true, 1)
+				end
+			end
+		else
+			local liveAnimId, liveSpeed = St.getSourcePlayingAnimId(sourceHum)
+			if moving and speed > 0.5 then
+				local moveScale = math.clamp(speed / 12, 0.7, 1.8)
+				St.playCloneAnimation(dummyHum, liveAnimId or (speed > 15 and set.run or set.walk), "def_move_" .. tostring(liveAnimId or set.walk), true, moveScale)
+			elseif state == Enum.HumanoidStateType.Jumping then
+				St.playCloneAnimation(dummyHum, liveAnimId or set.jump, "def_jump", false, 1)
+			elseif state == Enum.HumanoidStateType.Freefall then
+				St.playCloneAnimation(dummyHum, liveAnimId or set.fall, "def_fall", true, 1)
+			elseif state == Enum.HumanoidStateType.Climbing then
+				St.playCloneAnimation(dummyHum, liveAnimId or set.climb, "def_climb", true, liveSpeed or 1)
+			elseif state == Enum.HumanoidStateType.Swimming then
+				St.playCloneAnimation(dummyHum, liveAnimId or set.swim, "def_swim", true, liveSpeed or 1)
+			else
+				St.playCloneAnimation(dummyHum, liveAnimId or set.idle1, "def_idle_" .. tostring(liveAnimId or set.idle1), true, 1)
+			end
+		end
+	end)
+end
+
+function St.applyPackToModel(char, animSet)
+	if not char then return end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local animateScript = char:FindFirstChild("Animate")
+	if not humanoid or not animateScript then return end
+	if animSet then
+		if next(St.savedAnimateBackup) == nil then
+			for _, desc in ipairs(animateScript:GetDescendants()) do
+				if desc:IsA("Animation") then St.savedAnimateBackup[desc] = desc.AnimationId end
+			end
+		end
+		if animateScript:FindFirstChild("idle") then
+			local anims = {}
+			for _, v in ipairs(animateScript.idle:GetChildren()) do
+				if v:IsA("Animation") then table.insert(anims, v) end
+			end
+			if anims[1] then St.setAnimationId(anims[1], animSet.idle1) end
+			if anims[2] then St.setAnimationId(anims[2], animSet.idle2) end
+		end
+		if animateScript:FindFirstChild("walk") and animateScript.walk:FindFirstChild("WalkAnim") then St.setAnimationId(animateScript.walk.WalkAnim, animSet.walk) end
+		if animateScript:FindFirstChild("run") and animateScript.run:FindFirstChild("RunAnim") then St.setAnimationId(animateScript.run.RunAnim, animSet.run) end
+		if animateScript:FindFirstChild("jump") and animateScript.jump:FindFirstChild("JumpAnim") then St.setAnimationId(animateScript.jump.JumpAnim, animSet.jump) end
+		if animateScript:FindFirstChild("fall") and animateScript.fall:FindFirstChild("FallAnim") then St.setAnimationId(animateScript.fall.FallAnim, animSet.fall) end
+		if animateScript:FindFirstChild("climb") and animateScript.climb:FindFirstChild("ClimbAnim") then St.setAnimationId(animateScript.climb.ClimbAnim, animSet.climb) end
+		if animateScript:FindFirstChild("swim") and animateScript.swim:FindFirstChild("Swim") then St.setAnimationId(animateScript.swim.Swim, animSet.swim) end
+		if animateScript:FindFirstChild("swimidle") and animateScript.swimidle:FindFirstChild("SwimIdle") then St.setAnimationId(animateScript.swimidle.SwimIdle, animSet.swimIdle) end
+		animateScript.Disabled = true
+		task.wait(0.05)
+		animateScript.Disabled = false
+		humanoid:ChangeState(Enum.HumanoidStateType.Landed)
+	else
+		for animObj, oldId in pairs(St.savedAnimateBackup) do
+			if animObj and animObj.Parent then animObj.AnimationId = oldId end
+		end
+		St.savedAnimateBackup = {}
+		animateScript.Disabled = true
+		task.wait(0.05)
+		animateScript.Disabled = false
+		humanoid:ChangeState(Enum.HumanoidStateType.Landed)
+	end
+	St.currentCloneAnimKey = nil
+end
+
+function St.refreshActiveAnimations()
+	local char = St.getCharacter()
+	if St.zombieActive then St.applyPackToModel(char, St.ZOMBIE_ANIMS)
+	elseif St.vampireActive then St.applyPackToModel(char, St.VAMPIRE_ANIMS)
+	else St.applyPackToModel(char, nil) end
+end
+
+function St.toggleZombieAnimations(enable)
+	St.zombieActive = enable
+	if enable then St.vampireActive = false end
+	St.refreshActiveAnimations()
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+end
+
+function St.toggleVampireAnimations(enable)
+	St.vampireActive = enable
+	if enable then St.zombieActive = false end
+	St.refreshActiveAnimations()
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+end
+
+function St.restoreOriginalVisibility(char)
+	if not char then return end
+	for _, obj in ipairs(char:GetDescendants()) do
+		if obj:IsA("BasePart") or obj:IsA("Decal") then
+			if obj.Name ~= "HumanoidRootPart" then obj.LocalTransparencyModifier = 0 end
+		elseif obj:IsA("BillboardGui") or obj:IsA("SurfaceGui") then
+			obj.Enabled = true
+		end
+	end
+end
+
+function St.clearVisualClone()
+	St.stopCloneSync()
+	if St.activeVisualClone then
+		St.activeVisualClone:Destroy()
+		St.activeVisualClone = nil
+	end
+	local char = player.Character
+	if char then St.restoreOriginalVisibility(char) end
+end
+
+function St.mountVisualModelOnCharacter(char, humanoid, rootPart, dummy)
+	local dummyRoot = dummy:FindFirstChild("HumanoidRootPart")
+	local dummyHum = dummy:FindFirstChildOfClass("Humanoid")
+	if not dummyRoot or not dummyHum then dummy:Destroy(); return false end
+	for _, scr in ipairs(dummy:GetDescendants()) do
+		if scr:IsA("Script") or scr:IsA("LocalScript") then scr.Disabled = true end
+	end
+	for _, p in ipairs(dummy:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.Anchored = false; p.CanCollide = false; p.CanTouch = false; p.CanQuery = false; p.Massless = true
+		end
+	end
+	dummyHum.PlatformStand = true; dummyHum.WalkSpeed = 0; dummyHum.JumpPower = 0; dummyHum.JumpHeight = 0
+	dummyHum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	dummyHum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	dummyRoot.CFrame = rootPart.CFrame
+	dummy.Name = "LardylanVisualAvatar"
+	dummy.Parent = workspace
+	St.activeVisualClone = dummy
+	St.startCloneSync(char, humanoid, rootPart, dummy, dummyHum, dummyRoot)
+	return true
+end
+
+function St.copyAvatarVisual(targetUsername, skipSaveUsername)
+	local cleanName = tostring(targetUsername or ""):gsub("%s+", "")
+	if cleanName == "" then return false, "Nombre vacio" end
+	local okUser, userId = pcall(function() return Players:GetUserIdFromNameAsync(cleanName) end)
+	if not okUser or not userId then return false, "User no existe" end
+	local okDesc, description = pcall(function() return Players:GetHumanoidDescriptionFromUserIdAsync(userId) end)
+	if not okDesc or not description then return false, "Error avatar" end
+	local char = St.getCharacter()
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local rootPart = char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not rootPart then return false, "Sin cuerpo" end
+	St.boyShoulderActive = false
+	humanoid.PlatformStand = false; humanoid.Sit = false
+	if humanoid.WalkSpeed <= 0 then humanoid.WalkSpeed = 16 end
+	pcall(function() humanoid:ApplyDescription(description) end)
+	St.clearVisualClone()
+	local okModel, dummy = pcall(function() return Players:CreateHumanoidModelFromDescriptionAsync(description, humanoid.RigType) end)
+	if not okModel or not dummy or not St.mountVisualModelOnCharacter(char, humanoid, rootPart, dummy) then
+		return false, "No se pudo"
+	end
+	if not skipSaveUsername then St.lastCopiedUsername = cleanName end
+	if St.zombieActive or St.vampireActive then task.wait(0.1); St.refreshActiveAnimations() end
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+	return true, "Copiado!"
+end
+
+function St.buildBoyShoulderModel(humanoid)
+	local assetId = St.boyShoulderAssetId
+	local okAsset, loaded = pcall(function() return InsertService:LoadLocalAsset("rbxassetid://" .. tostring(assetId)) end)
+	if okAsset and loaded then
+		if loaded:IsA("Model") and loaded:FindFirstChildOfClass("Humanoid") then return loaded end
+		local okBase, baseDummy = pcall(function()
+			return Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), humanoid.RigType)
+		end)
+		if okBase and baseDummy then
+			local targetParent = baseDummy:FindFirstChild("UpperTorso") or baseDummy:FindFirstChild("Torso") or baseDummy:FindFirstChild("HumanoidRootPart")
+			if loaded:IsA("Accessory") and targetParent then
+				loaded.Parent = baseDummy
+				local handle = loaded:FindFirstChild("Handle")
+				local attach = handle and handle:FindFirstChildOfClass("Attachment")
+				local charAttach = attach and targetParent:FindFirstChild(attach.Name)
+				if handle and attach and charAttach then
+					handle.CFrame = charAttach.WorldCFrame * attach.CFrame:Inverse()
+					local weld = Instance.new("WeldConstraint")
+					weld.Part0 = targetParent; weld.Part1 = handle; weld.Parent = handle
+				end
+			elseif loaded:IsA("Model") then
+				for _, child in ipairs(loaded:GetChildren()) do child.Parent = baseDummy end
+				loaded:Destroy()
+			else
+				loaded.Parent = baseDummy
+			end
+			return baseDummy
+		end
+	end
+	local okDesc, desc = pcall(function() return Players:GetHumanoidDescriptionFromUserId(assetId) end)
+	if okDesc and desc then
+		local okDummy, dummy = pcall(function() return Players:CreateHumanoidModelFromDescriptionAsync(desc, humanoid.RigType) end)
+		if okDummy and dummy then return dummy end
+	end
+	return nil
+end
+
+function St.toggleBoyShoulderVisual(enable)
+	local char = St.getCharacter()
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local rootPart = char:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not rootPart then return false, "Sin cuerpo" end
+	if not enable then
+		St.boyShoulderActive = false
+		St.clearVisualClone()
+		if St.onAnimStateChanged then St.onAnimStateChanged() end
+		return true, "Boy-Avatar-Shoulder"
+	end
+	local dummy = St.buildBoyShoulderModel(humanoid)
+	if not dummy then return false, "Error skin" end
+	St.lastCopiedUsername = nil
+	St.boyShoulderActive = true
+	humanoid.PlatformStand = false; humanoid.Sit = false
+	if humanoid.WalkSpeed <= 0 then humanoid.WalkSpeed = 16 end
+	St.clearVisualClone()
+	if not St.mountVisualModelOnCharacter(char, humanoid, rootPart, dummy) then
+		St.boyShoulderActive = false
+		return false, "No se pudo"
+	end
+	if St.zombieActive or St.vampireActive then task.wait(0.1); St.refreshActiveAnimations() end
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+	return true, "Activado!"
+end
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local St = getgenv().LardylanScriptState
+
+local EXPANDED_HEIGHT = 338
+local COLLAPSED_HEIGHT = 38
+local minimized = false
+local isAnimating = false
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "LardylanCopyAvatarGui"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 222, 0, EXPANDED_HEIGHT)
+mainFrame.Position = UDim2.new(0.5, -111, 0.14, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Active = true
+mainFrame.Parent = screenGui
+
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 14)
+local mainStroke = Instance.new("UIStroke", mainFrame)
+mainStroke.Color = Color3.fromRGB(255, 204, 72)
+mainStroke.Thickness = 2
+
+local xmasGradient = Instance.new("UIGradient", mainFrame)
+xmasGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(125, 18, 28)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 72, 38)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(145, 24, 34)),
+})
+xmasGradient.Rotation = 135
+
+local lightsBar = Instance.new("Frame", mainFrame)
+lightsBar.Size = UDim2.new(1, 0, 0, 4)
+lightsBar.BackgroundColor3 = Color3.fromRGB(255, 215, 90)
+lightsBar.BorderSizePixel = 0
+lightsBar.ZIndex = 3
+
+local bulbColors = {
+	Color3.fromRGB(255, 65, 65), Color3.fromRGB(80, 255, 130),
+	Color3.fromRGB(255, 225, 85), Color3.fromRGB(110, 215, 255),
+	Color3.fromRGB(255, 95, 165),
+}
+for i = 1, 9 do
+	local bulb = Instance.new("Frame", lightsBar)
+	bulb.Size = UDim2.new(0, 6, 0, 6)
+	bulb.Position = UDim2.new(0, 10 + (i - 1) * 23, 0, 1)
+	bulb.BackgroundColor3 = bulbColors[(i % #bulbColors) + 1]
+	bulb.BorderSizePixel = 0
+	bulb.ZIndex = 4
+	Instance.new("UICorner", bulb).CornerRadius = UDim.new(1, 0)
+end
+
+local headerFrame = Instance.new("Frame", mainFrame)
+headerFrame.Size = UDim2.new(1, 0, 0, 32)
+headerFrame.Position = UDim2.new(0, 0, 0, 5)
+headerFrame.BackgroundTransparency = 1
+
+local titleLabel = Instance.new("TextLabel", headerFrame)
+titleLabel.Size = UDim2.new(1, -38, 1, 0)
+titleLabel.Position = UDim2.new(0, 6, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Font = Enum.Font.Arcade
+titleLabel.Text = "LARDYLAN COPY AVATAR V3"
+titleLabel.TextColor3 = Color3.fromRGB(255, 246, 214)
+titleLabel.TextScaled = true
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local minBtn = Instance.new("TextButton", headerFrame)
+minBtn.Size = UDim2.new(0, 24, 0, 24)
+minBtn.Position = UDim2.new(1, -28, 0.5, -12)
+minBtn.BackgroundColor3 = Color3.fromRGB(190, 32, 42)
+minBtn.BorderSizePixel = 0
+minBtn.Font = Enum.Font.Arcade
+minBtn.Text = "-"
+minBtn.TextColor3 = Color3.fromRGB(255, 250, 220)
+minBtn.TextScaled = true
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 7)
+
+local bodyHolder = Instance.new("Frame", mainFrame)
+bodyHolder.Size = UDim2.new(1, 0, 0, EXPANDED_HEIGHT - 38)
+bodyHolder.Position = UDim2.new(0, 0, 0, 38)
+bodyHolder.BackgroundTransparency = 1
+
+local function makeBtn(name, y, color, text)
+	local b = Instance.new("TextButton", bodyHolder)
+	b.Name = name
+	b.Size = UDim2.new(1, -20, 0, 28)
+	b.Position = UDim2.new(0, 10, 0, y)
+	b.BackgroundColor3 = color
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.Arcade
+	b.Text = text
+	b.TextColor3 = Color3.fromRGB(255, 255, 255)
+	b.TextScaled = true
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 10)
+	return b
+end
+
+local zombieBtn = makeBtn("ZombieRunButton", 2, Color3.fromRGB(25, 115, 255), "ZOMBIE RUN")
+local aimbotBtn = makeBtn("AimbotMenuButton", 34, Color3.fromRGB(25, 115, 255), "AIMBOT")
+local vampireBtn = makeBtn("AnimationVampireButton", 66, Color3.fromRGB(138, 22, 58), "ANIMATION VAMPIRE")
+local boyShoulderBtn = makeBtn("BoyAvatarShoulderButton", 98, Color3.fromRGB(28, 122, 74), "Boy-Avatar-Shoulder")
+local boomboxBtn = makeBtn("BoomboxButton", 130, Color3.fromRGB(112, 34, 198), "bombox")
+
+local function updateAnimButtonsUI()
+	zombieBtn.BackgroundColor3 = St.zombieActive and Color3.fromRGB(28, 168, 78) or Color3.fromRGB(25, 115, 255)
+	zombieBtn.Text = St.zombieActive and "ZOMBIE RUN [ON]" or "ZOMBIE RUN"
+	vampireBtn.BackgroundColor3 = St.vampireActive and Color3.fromRGB(210, 35, 85) or Color3.fromRGB(138, 22, 58)
+	vampireBtn.Text = St.vampireActive and "ANIMATION VAMPIRE [ON]" or "ANIMATION VAMPIRE"
+	boyShoulderBtn.BackgroundColor3 = St.boyShoulderActive and Color3.fromRGB(215, 155, 25) or Color3.fromRGB(28, 122, 74)
+	boyShoulderBtn.Text = St.boyShoulderActive and "Boy-Avatar-Shoulder [ON]" or "Boy-Avatar-Shoulder"
+end
+St.onAnimStateChanged = updateAnimButtonsUI
+
+zombieBtn.MouseButton1Click:Connect(function() St.toggleZombieAnimations(not St.zombieActive) end)
+vampireBtn.MouseButton1Click:Connect(function() St.toggleVampireAnimations(not St.vampireActive) end)
+boyShoulderBtn.MouseButton1Click:Connect(function()
+	local oldText = boyShoulderBtn.Text
+	boyShoulderBtn.Text = "..."
+	local ok, msg = St.toggleBoyShoulderVisual(not St.boyShoulderActive)
+	if not ok then
+		boyShoulderBtn.Text = msg
+		task.wait(1.2)
+		boyShoulderBtn.Text = oldText
+	else
+		updateAnimButtonsUI()
+	end
+end)
+
+local userBox = Instance.new("TextBox", bodyHolder)
+userBox.Size = UDim2.new(1, -20, 0, 28)
+userBox.Position = UDim2.new(0, 10, 0, 164)
+userBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+userBox.BorderSizePixel = 0
+userBox.ClearTextOnFocus = false
+userBox.Font = Enum.Font.Arcade
+userBox.PlaceholderText = "Escribe User"
+userBox.Text = ""
+userBox.PlaceholderColor3 = Color3.fromRGB(175, 205, 180)
+userBox.TextColor3 = Color3.fromRGB(255, 250, 230)
+userBox.TextScaled = true
+Instance.new("UICorner", userBox).CornerRadius = UDim.new(0, 8)
+
+local copyBtn = makeBtn("CopyButton", 197, Color3.fromRGB(185, 35, 45), "Copy")
+copyBtn.MouseButton1Click:Connect(function()
+	local originalText = copyBtn.Text
+	copyBtn.Text = "..."
+	local ok, statusMsg = St.copyAvatarVisual(userBox.Text, false)
+	copyBtn.Text = statusMsg
+	task.wait(1.4)
+	copyBtn.Text = ok and "Copy" or originalText
+end)
+
+local ytLabel = Instance.new("TextLabel", bodyHolder)
+ytLabel.Size = UDim2.new(1, -10, 0, 22)
+ytLabel.Position = UDim2.new(0, 5, 1, -24)
+ytLabel.BackgroundTransparency = 1
+ytLabel.Font = Enum.Font.Arcade
+ytLabel.Text = "YOUTUBE: LARDYLAN"
+ytLabel.TextColor3 = Color3.fromRGB(165, 165, 170)
+ytLabel.TextScaled = true
+
+minBtn.MouseButton1Click:Connect(function()
+	if isAnimating then return end
+	isAnimating = true
+	minimized = not minimized
+	local targetSize = minimized and UDim2.new(0, mainFrame.Size.X.Offset, 0, COLLAPSED_HEIGHT) or UDim2.new(0, mainFrame.Size.X.Offset, 0, EXPANDED_HEIGHT)
+	local tween = TweenService:Create(mainFrame, TweenInfo.new(minimized and 0.55 or 0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Size = targetSize })
+	tween:Play()
+	tween.Completed:Connect(function() isAnimating = false end)
+end)
+
+local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+mainFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true; dragStart = input.Position; startPos = mainFrame.Position
+		input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+	end
+end)
+mainFrame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then dragInput = input end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+local musicGui = Instance.new("ScreenGui", playerGui)
+musicGui.Name = "LardylanMusicB3Gui"
+musicGui.ResetOnSpawn = false
+musicGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local musicFrame = Instance.new("Frame", musicGui)
+musicFrame.Size = UDim2.new(0, 232, 0, 236)
+musicFrame.Position = UDim2.new(0.5, 126, 0.16, 0)
+musicFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
+musicFrame.BorderSizePixel = 0
+musicFrame.Visible = false
+musicFrame.Active = true
+Instance.new("UICorner", musicFrame).CornerRadius = UDim.new(0, 14)
+local musicStroke = Instance.new("UIStroke", musicFrame)
+musicStroke.Color = Color3.fromRGB(255, 204, 72)
+musicStroke.Thickness = 2
+
+local musicHeader = Instance.new("Frame", musicFrame)
+musicHeader.Size = UDim2.new(1, 0, 0, 32)
+musicHeader.Position = UDim2.new(0, 0, 0, 5)
+musicHeader.BackgroundTransparency = 1
+
+local musicTitle = Instance.new("TextLabel", musicHeader)
+musicTitle.Size = UDim2.new(1, -38, 1, 0)
+musicTitle.Position = UDim2.new(0, 8, 0, 0)
+musicTitle.BackgroundTransparency = 1
+musicTitle.Font = Enum.Font.Arcade
+musicTitle.Text = "music B3 universal"
+musicTitle.TextColor3 = Color3.fromRGB(255, 246, 214)
+musicTitle.TextScaled = true
+musicTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local closeMusicBtn = Instance.new("TextButton", musicHeader)
+closeMusicBtn.Size = UDim2.new(0, 24, 0, 24)
+closeMusicBtn.Position = UDim2.new(1, -28, 0.5, -12)
+closeMusicBtn.BackgroundColor3 = Color3.fromRGB(190, 32, 42)
+closeMusicBtn.BorderSizePixel = 0
+closeMusicBtn.Font = Enum.Font.Arcade
+closeMusicBtn.Text = "X"
+closeMusicBtn.TextColor3 = Color3.fromRGB(255, 250, 220)
+closeMusicBtn.TextScaled = true
+Instance.new("UICorner", closeMusicBtn).CornerRadius = UDim.new(0, 7)
+
+local reopenMusicBtn = Instance.new("TextButton", musicGui)
+reopenMusicBtn.Size = UDim2.new(0, 132, 0, 30)
+reopenMusicBtn.Position = UDim2.new(0.5, -66, 0.84, 0)
+reopenMusicBtn.BackgroundColor3 = Color3.fromRGB(112, 34, 198)
+reopenMusicBtn.BorderSizePixel = 0
+reopenMusicBtn.Font = Enum.Font.Arcade
+reopenMusicBtn.Text = "music B3 universal"
+reopenMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+reopenMusicBtn.TextScaled = true
+reopenMusicBtn.Visible = false
+reopenMusicBtn.Active = true
+Instance.new("UICorner", reopenMusicBtn).CornerRadius = UDim.new(0, 10)
+
+local musicIdBox = Instance.new("TextBox", musicFrame)
+musicIdBox.Size = UDim2.new(1, -20, 0, 30)
+musicIdBox.Position = UDim2.new(0, 10, 0, 42)
+musicIdBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+musicIdBox.BorderSizePixel = 0
+musicIdBox.ClearTextOnFocus = false
+musicIdBox.Font = Enum.Font.Arcade
+musicIdBox.PlaceholderText = "introduzca el ID de la música"
+musicIdBox.Text = ""
+musicIdBox.PlaceholderColor3 = Color3.fromRGB(175, 205, 180)
+musicIdBox.TextColor3 = Color3.fromRGB(255, 250, 230)
+musicIdBox.TextScaled = true
+Instance.new("UICorner", musicIdBox).CornerRadius = UDim.new(0, 8)
+
+local playMusicBtn = Instance.new("TextButton", musicFrame)
+playMusicBtn.Size = UDim2.new(0.5, -13, 0, 30)
+playMusicBtn.Position = UDim2.new(0, 10, 0, 78)
+playMusicBtn.BackgroundColor3 = Color3.fromRGB(28, 168, 78)
+playMusicBtn.BorderSizePixel = 0
+playMusicBtn.Font = Enum.Font.Arcade
+playMusicBtn.Text = "producir música"
+playMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+playMusicBtn.TextScaled = true
+Instance.new("UICorner", playMusicBtn).CornerRadius = UDim.new(0, 8)
+
+local stopMusicBtn = Instance.new("TextButton", musicFrame)
+stopMusicBtn.Size = UDim2.new(0.5, -13, 0, 30)
+stopMusicBtn.Position = UDim2.new(0.5, 3, 0, 78)
+stopMusicBtn.BackgroundColor3 = Color3.fromRGB(185, 35, 45)
+stopMusicBtn.BorderSizePixel = 0
+stopMusicBtn.Font = Enum.Font.Arcade
+stopMusicBtn.Text = "stop música"
+stopMusicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stopMusicBtn.TextScaled = true
+Instance.new("UICorner", stopMusicBtn).CornerRadius = UDim.new(0, 8)
+
+local volRow = Instance.new("Frame", musicFrame)
+volRow.Size = UDim2.new(1, -20, 0, 34)
+volRow.Position = UDim2.new(0, 10, 0, 115)
+volRow.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+volRow.BorderSizePixel = 0
+Instance.new("UICorner", volRow).CornerRadius = UDim.new(0, 8)
+
+local volDownBtn = Instance.new("TextButton", volRow)
+volDownBtn.Size = UDim2.new(0, 34, 1, -6); volDownBtn.Position = UDim2.new(0, 3, 0, 3)
+volDownBtn.BackgroundColor3 = Color3.fromRGB(185, 35, 45); volDownBtn.Font = Enum.Font.Arcade; volDownBtn.Text = "-"; volDownBtn.TextColor3 = Color3.fromRGB(255,255,255); volDownBtn.TextScaled = true
+Instance.new("UICorner", volDownBtn).CornerRadius = UDim.new(0, 6)
+
+local volToggleBtn = Instance.new("TextButton", volRow)
+volToggleBtn.Size = UDim2.new(1, -80, 1, -6); volToggleBtn.Position = UDim2.new(0, 40, 0, 3)
+volToggleBtn.BackgroundColor3 = Color3.fromRGB(36, 58, 44); volToggleBtn.Font = Enum.Font.Arcade; volToggleBtn.Text = "VOL: 80%"; volToggleBtn.TextColor3 = Color3.fromRGB(255,250,225); volToggleBtn.TextScaled = true
+Instance.new("UICorner", volToggleBtn).CornerRadius = UDim.new(0, 6)
+
+local volUpBtn = Instance.new("TextButton", volRow)
+volUpBtn.Size = UDim2.new(0, 34, 1, -6); volUpBtn.Position = UDim2.new(1, -37, 0, 3)
+volUpBtn.BackgroundColor3 = Color3.fromRGB(28, 168, 78); volUpBtn.Font = Enum.Font.Arcade; volUpBtn.Text = "+"; volUpBtn.TextColor3 = Color3.fromRGB(255,255,255); volUpBtn.TextScaled = true
+Instance.new("UICorner", volUpBtn).CornerRadius = UDim.new(0, 6)
+
+local speedRow = Instance.new("Frame", musicFrame)
+speedRow.Size = UDim2.new(1, -20, 0, 34)
+speedRow.Position = UDim2.new(0, 10, 0, 155)
+speedRow.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+speedRow.BorderSizePixel = 0
+Instance.new("UICorner", speedRow).CornerRadius = UDim.new(0, 8)
+
+local speedDownBtn = Instance.new("TextButton", speedRow)
+speedDownBtn.Size = UDim2.new(0, 34, 1, -6); speedDownBtn.Position = UDim2.new(0, 3, 0, 3)
+speedDownBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 255); speedDownBtn.Font = Enum.Font.Arcade; speedDownBtn.Text = "<"; speedDownBtn.TextColor3 = Color3.fromRGB(255,255,255); speedDownBtn.TextScaled = true
+Instance.new("UICorner", speedDownBtn).CornerRadius = UDim.new(0, 6)
+
+local speedLabelBtn = Instance.new("TextButton", speedRow)
+speedLabelBtn.Size = UDim2.new(1, -80, 1, -6); speedLabelBtn.Position = UDim2.new(0, 40, 0, 3)
+speedLabelBtn.BackgroundColor3 = Color3.fromRGB(36, 58, 44); speedLabelBtn.Font = Enum.Font.Arcade; speedLabelBtn.Text = "VEL: 1.0X"; speedLabelBtn.TextColor3 = Color3.fromRGB(255,250,225); speedLabelBtn.TextScaled = true
+Instance.new("UICorner", speedLabelBtn).CornerRadius = UDim.new(0, 6)
+
+local speedUpBtn = Instance.new("TextButton", speedRow)
+speedUpBtn.Size = UDim2.new(0, 34, 1, -6); speedUpBtn.Position = UDim2.new(1, -37, 0, 3)
+speedUpBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 255); speedUpBtn.Font = Enum.Font.Arcade; speedUpBtn.Text = ">"; speedUpBtn.TextColor3 = Color3.fromRGB(255,255,255); speedUpBtn.TextScaled = true
+Instance.new("UICorner", speedUpBtn).CornerRadius = UDim.new(0, 6)
+
+local musicStatusLabel = Instance.new("TextLabel", musicFrame)
+musicStatusLabel.Size = UDim2.new(1, -20, 0, 22)
+musicStatusLabel.Position = UDim2.new(0, 10, 1, -28)
+musicStatusLabel.BackgroundTransparency = 1
+musicStatusLabel.Font = Enum.Font.Arcade
+musicStatusLabel.Text = "RADIO: 35 STUD"
+musicStatusLabel.TextColor3 = Color3.fromRGB(165, 220, 180)
+musicStatusLabel.TextScaled = true
+
+local function refreshMusicControlsUI()
+	local pct = math.floor((St.musicVolume / 2) * 100 + 0.5)
+	volToggleBtn.Text = "VOL: " .. tostring(pct) .. "%"
+	speedLabelBtn.Text = string.format("VEL: %.1fX", St.musicSpeed)
+	musicStatusLabel.Text = St.musicPlaying and "MUSICA: ON" or "RADIO: 35 STUD"
+	musicStatusLabel.TextColor3 = St.musicPlaying and Color3.fromRGB(110, 255, 155) or Color3.fromRGB(165, 220, 180)
+end
+
+local function positionMusicFrameBesideMain()
+	local mainPos, mainSize = mainFrame.AbsolutePosition, mainFrame.AbsoluteSize
+	if mainSize.X == 0 then musicFrame.Position = UDim2.new(0.5, 126, 0.16, 0); return end
+	local targetX = mainPos.X + mainSize.X + 12
+	if targetX + musicFrame.AbsoluteSize.X > workspace.CurrentCamera.ViewportSize.X - 8 then
+		targetX = math.max(8, mainPos.X - musicFrame.AbsoluteSize.X - 12)
+	end
+	musicFrame.Position = UDim2.new(0, targetX, 0, math.max(8, mainPos.Y))
+end
+
+boomboxBtn.MouseButton1Click:Connect(function()
+	reopenMusicBtn.Visible = false
+	if not musicFrame.Visible then positionMusicFrameBesideMain(); musicFrame.Visible = true
+	else musicFrame.Visible = not musicFrame.Visible end
+end)
+closeMusicBtn.MouseButton1Click:Connect(function() musicFrame.Visible = false; reopenMusicBtn.Visible = true end)
+reopenMusicBtn.MouseButton1Click:Connect(function() reopenMusicBtn.Visible = false; positionMusicFrameBesideMain(); musicFrame.Visible = true end)
+
+playMusicBtn.MouseButton1Click:Connect(function()
+	local chosen = musicIdBox.Text ~= "" and musicIdBox.Text or St.musicId
+	local _, msg = St.playBoomboxMusic(chosen)
+	local prev = playMusicBtn.Text; playMusicBtn.Text = msg; refreshMusicControlsUI(); task.wait(1.1); playMusicBtn.Text = prev
+end)
+stopMusicBtn.MouseButton1Click:Connect(function()
+	local _, msg = St.stopBoomboxMusic()
+	local prev = stopMusicBtn.Text; stopMusicBtn.Text = msg; refreshMusicControlsUI(); task.wait(1.1); stopMusicBtn.Text = prev
+end)
+volDownBtn.MouseButton1Click:Connect(function() St.setBoomboxVolume(St.musicVolume - 0.2); refreshMusicControlsUI() end)
+volUpBtn.MouseButton1Click:Connect(function() St.setBoomboxVolume(St.musicVolume + 0.2); refreshMusicControlsUI() end)
+volToggleBtn.MouseButton1Click:Connect(function() St.setBoomboxVolume(St.musicVolume > 0.05 and 0 or 0.8); refreshMusicControlsUI() end)
+speedDownBtn.MouseButton1Click:Connect(function() St.setBoomboxSpeed(St.musicSpeed - 0.2); refreshMusicControlsUI() end)
+speedUpBtn.MouseButton1Click:Connect(function() St.setBoomboxSpeed(St.musicSpeed + 0.2); refreshMusicControlsUI() end)
+speedLabelBtn.MouseButton1Click:Connect(function() St.setBoomboxSpeed(1.0); refreshMusicControlsUI() end)
+
+local mDragging, mDragInput, mDragStart, mStartPos = false, nil, nil, nil
+musicFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		mDragging = true; mDragStart = input.Position; mStartPos = musicFrame.Position
+		input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then mDragging = false end end)
+	end
+end)
+musicFrame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then mDragInput = input end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == mDragInput and mDragging then
+		local delta = input.Position - mDragStart
+		musicFrame.Position = UDim2.new(mStartPos.X.Scale, mStartPos.X.Offset + delta.X, mStartPos.Y.Scale, mStartPos.Y.Offset + delta.Y)
+	end
+end)
+
+refreshMusicControlsUI()
+St.MainGuiFrame = mainFrame
+St.AimbotMenuButton = aimbotBtn
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local St = getgenv().LardylanScriptState
+
+local GET_KEY_LINK = "https://larwe.netlify.app/m84jmry/Linkvertise/getkey.net"
+local HEADER_KEY_IMAGE = "rbxthumb://type=Asset&id=76651717199740&w=420&h=420"
+
+local keyGui = Instance.new("ScreenGui", playerGui)
+keyGui.Name = "LardylanAimbotKeyGui"
+keyGui.ResetOnSpawn = false
+keyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local keyFrame = Instance.new("Frame", keyGui)
+keyFrame.Size = UDim2.new(0, 222, 0, 158)
+keyFrame.Position = UDim2.new(0.5, -345, 0.14, 0)
+keyFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
+keyFrame.BorderSizePixel = 0
+keyFrame.Visible = false
+keyFrame.Active = true
+Instance.new("UICorner", keyFrame).CornerRadius = UDim.new(0, 14)
+local keyStroke = Instance.new("UIStroke", keyFrame)
+keyStroke.Color = Color3.fromRGB(255, 204, 72)
+keyStroke.Thickness = 2
+
+local keyHeaderImgBtn = Instance.new("ImageButton", keyFrame)
+keyHeaderImgBtn.Size = UDim2.new(0, 38, 0, 38)
+keyHeaderImgBtn.Position = UDim2.new(0.5, -19, 0, 6)
+keyHeaderImgBtn.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+keyHeaderImgBtn.BorderSizePixel = 0
+keyHeaderImgBtn.Image = HEADER_KEY_IMAGE
+keyHeaderImgBtn.ScaleType = Enum.ScaleType.Crop
+Instance.new("UICorner", keyHeaderImgBtn).CornerRadius = UDim.new(1, 0)
+local keyImgStroke = Instance.new("UIStroke", keyHeaderImgBtn)
+keyImgStroke.Color = Color3.fromRGB(255, 204, 72)
+keyImgStroke.Thickness = 1.5
+
+local keyBox = Instance.new("TextBox", keyFrame)
+keyBox.Size = UDim2.new(1, -20, 0, 34)
+keyBox.Position = UDim2.new(0, 10, 0, 50)
+keyBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+keyBox.BorderSizePixel = 0
+keyBox.ClearTextOnFocus = false
+keyBox.Font = Enum.Font.Arcade
+keyBox.PlaceholderText = "AGREGA LA KEY PARA DESBLOQUEAR AIMBOT"
+keyBox.Text = ""
+keyBox.PlaceholderColor3 = Color3.fromRGB(175, 205, 180)
+keyBox.TextColor3 = Color3.fromRGB(255, 250, 230)
+keyBox.TextScaled = true
+Instance.new("UICorner", keyBox).CornerRadius = UDim.new(0, 8)
+
+local getKeyBtn = Instance.new("TextButton", keyFrame)
+getKeyBtn.Size = UDim2.new(1, -20, 0, 34)
+getKeyBtn.Position = UDim2.new(0, 10, 0, 94)
+getKeyBtn.BackgroundColor3 = Color3.fromRGB(88, 101, 242)
+getKeyBtn.BorderSizePixel = 0
+getKeyBtn.Text = ""
+Instance.new("UICorner", getKeyBtn).CornerRadius = UDim.new(0, 8)
+
+local discordIcon = Instance.new("ImageLabel", getKeyBtn)
+discordIcon.Size = UDim2.new(0, 22, 0, 22)
+discordIcon.Position = UDim2.new(0, 10, 0.5, -11)
+discordIcon.BackgroundTransparency = 1
+discordIcon.Image = "rbxassetid://11432831557"
+
+local getKeyLabel = Instance.new("TextLabel", getKeyBtn)
+getKeyLabel.Size = UDim2.new(1, -40, 1, 0)
+getKeyLabel.Position = UDim2.new(0, 36, 0, 0)
+getKeyLabel.BackgroundTransparency = 1
+getKeyLabel.Font = Enum.Font.Arcade
+getKeyLabel.Text = "GKey"
+getKeyLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+getKeyLabel.TextScaled = true
+
+local floatGui = Instance.new("ScreenGui", playerGui)
+floatGui.Name = "LardylanAimbotFloatingGui"
+floatGui.ResetOnSpawn = false
+floatGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local floatAimbotBtn = Instance.new("TextButton", floatGui)
+floatAimbotBtn.Size = UDim2.new(0, 128, 0, 38)
+floatAimbotBtn.Position = UDim2.new(0.5, -64, 0.72, 0)
+floatAimbotBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+floatAimbotBtn.BorderSizePixel = 0
+floatAimbotBtn.Font = Enum.Font.Arcade
+floatAimbotBtn.Text = "AIMBOT"
+floatAimbotBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+floatAimbotBtn.TextScaled = true
+floatAimbotBtn.Visible = false
+floatAimbotBtn.Active = true
+Instance.new("UICorner", floatAimbotBtn).CornerRadius = UDim.new(0, 12)
+local floatStroke = Instance.new("UIStroke", floatAimbotBtn)
+floatStroke.Color = Color3.fromRGB(255, 255, 255)
+floatStroke.Thickness = 2
+
+local rainbowGrad = Instance.new("UIGradient", floatAimbotBtn)
+rainbowGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 0, 60)),
+	ColorSequenceKeypoint.new(0.2, Color3.fromRGB(255, 165, 0)),
+	ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 240, 0)),
+	ColorSequenceKeypoint.new(0.6, Color3.fromRGB(0, 230, 120)),
+	ColorSequenceKeypoint.new(0.8, Color3.fromRGB(0, 150, 255)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(185, 50, 255)),
+})
+
+local fovGui = Instance.new("ScreenGui", playerGui)
+fovGui.Name = "LardylanFovCircleGui"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local fovCircle = Instance.new("Frame", fovGui)
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.new(0.5, 0, 0.5, 0)
+fovCircle.Size = UDim2.new(0, St.fovRadius * 2, 0, St.fovRadius * 2)
+fovCircle.BackgroundTransparency = 1
+fovCircle.Visible = false
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke", fovCircle)
+fovStroke.Color = Color3.fromRGB(255, 255, 255)
+fovStroke.Thickness = 2
+
+local fovRainbow = Instance.new("UIGradient", fovCircle)
+fovRainbow.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 0, 70)),
+	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255, 220, 0)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(0, 255, 140)),
+	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(0, 170, 255)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(210, 60, 255)),
+})
+
+local function isTeammate(otherPlayer)
+	if not otherPlayer or otherPlayer == player then return true end
+	if player.Team and otherPlayer.Team and player.Team == otherPlayer.Team then return true end
+	if player.TeamColor and otherPlayer.TeamColor and player.TeamColor == otherPlayer.TeamColor then
+		if player.Neutral == false and otherPlayer.Neutral == false then return true end
+	end
+	return false
+end
+
+local function getClosestEnemyHeadInFov(cam, centerScreen)
+	local closestHead, shortestDist = nil, St.fovRadius
+	for _, other in ipairs(Players:GetPlayers()) do
+		if not isTeammate(other) and other.Character then
+			local hum = other.Character:FindFirstChildOfClass("Humanoid")
+			local head = other.Character:FindFirstChild("Head")
+			if hum and hum.Health > 0 and head and head:IsA("BasePart") then
+				local screenPos, onScreen = cam:WorldToViewportPoint(head.Position)
+				if onScreen and screenPos.Z > 0 then
+					local dist = (Vector2.new(screenPos.X, screenPos.Y) - centerScreen).Magnitude
+					if dist <= shortestDist then shortestDist = dist; closestHead = head end
+				end
+			end
+		end
+	end
+	return closestHead
+end
+
+local function setAimbotState(enabled)
+	if enabled and not St.isAimbotKeyValid() then
+		St.aimbotEnabled = false; fovCircle.Visible = false; floatAimbotBtn.Visible = false
+		if St.aimbotConnection then St.aimbotConnection:Disconnect(); St.aimbotConnection = nil end
+		return
+	end
+	St.aimbotEnabled = enabled
+	fovCircle.Visible = enabled
+	if St.aimbotConnection then St.aimbotConnection:Disconnect(); St.aimbotConnection = nil end
+	floatAimbotBtn.Text = enabled and "AIMBOT [ON]" or "AIMBOT"
+	if enabled then
+		St.aimbotConnection = RunService.RenderStepped:Connect(function(dt)
+			if not St.isAimbotKeyValid() then
+				setAimbotState(false); keyBox.Text = ""; keyBox.PlaceholderText = "KEY EXPIRADA (24H)"; keyFrame.Visible = true; return
+			end
+			rainbowGrad.Rotation = (rainbowGrad.Rotation + dt * 110) % 360
+			fovRainbow.Rotation = (fovRainbow.Rotation + dt * 130) % 360
+			local cam = Workspace.CurrentCamera
+			if not cam then return end
+			local centerScreen = Vector2.new(cam.ViewportSize.X * 0.5, cam.ViewportSize.Y * 0.5)
+			fovCircle.Position = UDim2.new(0, centerScreen.X, 0, centerScreen.Y)
+			fovCircle.Size = UDim2.new(0, St.fovRadius * 2, 0, St.fovRadius * 2)
+			local targetHead = getClosestEnemyHeadInFov(cam, centerScreen)
+			if targetHead then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, targetHead.Position) end
+		end)
+	end
+end
+
+RunService.RenderStepped:Connect(function(dt)
+	if floatAimbotBtn.Visible then
+		rainbowGrad.Rotation = (rainbowGrad.Rotation + dt * 110) % 360
+		if not St.isAimbotKeyValid() then
+			setAimbotState(false); keyBox.Text = ""; keyBox.PlaceholderText = "KEY EXPIRADA (24H)"
+		end
+	end
+end)
+
+local function positionKeyFrameToLeft()
+	if St.MainGuiFrame and St.MainGuiFrame.Parent then
+		local mainPos, mainSize = St.MainGuiFrame.AbsolutePosition, St.MainGuiFrame.AbsoluteSize
+		keyFrame.Position = mainSize.X == 0 and UDim2.new(0.5, -345, 0.14, 0) or UDim2.new(0, math.max(8, mainPos.X - keyFrame.AbsoluteSize.X - 10), 0, mainPos.Y)
+	end
+end
+
+if St.AimbotMenuButton then
+	St.AimbotMenuButton.MouseButton1Click:Connect(function()
+		if St.isAimbotKeyValid() then
+			floatAimbotBtn.Visible = true
+			floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+			return
+		end
+		floatAimbotBtn.Visible = false
+		positionKeyFrameToLeft()
+		keyFrame.Visible = not keyFrame.Visible
+	end)
+end
+
+getKeyBtn.MouseButton1Click:Connect(function()
+	if typeof(setclipboard) == "function" then pcall(function() setclipboard(GET_KEY_LINK) end) end
+	local oldText = getKeyLabel.Text; getKeyLabel.Text = "COPIADO"; task.wait(1.3); getKeyLabel.Text = oldText
+end)
+
+local function validateKeyInput()
+	local entered = tostring(keyBox.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if entered == St.aimbotKeyValue then
+		if St.isAimbotKeyExpired() then
+			keyBox.Text = ""; keyBox.PlaceholderText = "KEY EXPIRADA (24H)"; task.wait(1.5)
+			keyBox.PlaceholderText = "AGREGA LA KEY PARA DESBLOQUEAR AIMBOT"; return
+		end
+		if St.activateAimbotKey() then
+			keyFrame.Visible = false; floatAimbotBtn.Visible = true
+			floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+		end
+	else
+		keyBox.Text = ""; keyBox.PlaceholderText = "KEY INCORRECTA"; task.wait(1.2)
+		keyBox.PlaceholderText = "AGREGA LA KEY PARA DESBLOQUEAR AIMBOT"
+	end
+end
+
+keyBox.FocusLost:Connect(function(enterPressed) if enterPressed then validateKeyInput() end end)
+keyBox:GetPropertyChangedSignal("Text"):Connect(function() if keyBox.Text == St.aimbotKeyValue then validateKeyInput() end end)
+
+if St.isAimbotKeyValid() then
+	floatAimbotBtn.Visible = true
+	floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+end
+
+local dragging, moved, dragInput, dragStart, startPos = false, false, nil, nil, nil
+floatAimbotBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true; moved = false; dragStart = input.Position; startPos = floatAimbotBtn.Position
+		input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+	end
+end)
+floatAimbotBtn.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then dragInput = input end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		if delta.Magnitude > 8 then moved = true end
+		floatAimbotBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+floatAimbotBtn.MouseButton1Click:Connect(function() if not moved then setAimbotState(not St.aimbotEnabled) end end)
+
+player.CharacterAdded:Connect(function()
+	St.clearVisualClone()
+	task.wait(0.65)
+	if St.boyShoulderActive then St.toggleBoyShoulderVisual(true)
+	elseif St.lastCopiedUsername then St.copyAvatarVisual(St.lastCopiedUsername, true) end
+	if St.zombieActive or St.vampireActive then St.refreshActiveAnimations() end
+	if St.aimbotEnabled and St.isAimbotKeyValid() then setAimbotState(true) else setAimbotState(false) end
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+	if St.musicPlaying and St.musicId ~= "" then task.wait(0.2); St.playBoomboxMusic(St.musicId) end
+end)
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local St = getgenv().LardylanScriptState or {}
+
+if playerGui:FindFirstChild("LardylanIAGui") then
+	playerGui.LardylanIAGui:Destroy()
+end
+
+local IA_EXPANDED_HEIGHT = 278
+local IA_COLLAPSED_HEIGHT = 38
+local iaMinimized = false
+local iaAnimating = false
+
+local iaGui = Instance.new("ScreenGui")
+iaGui.Name = "LardylanIAGui"
+iaGui.ResetOnSpawn = false
+iaGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+iaGui.Parent = playerGui
+
+local iaFrame = Instance.new("Frame")
+iaFrame.Name = "IAFrame"
+iaFrame.Size = UDim2.new(0, 244, 0, IA_EXPANDED_HEIGHT)
+iaFrame.Position = UDim2.new(0, 10, 0.16, 0)
+iaFrame.BackgroundColor3 = Color3.fromRGB(24, 48, 32)
+iaFrame.BorderSizePixel = 0
+iaFrame.ClipsDescendants = true
+iaFrame.Active = true
+iaFrame.Parent = iaGui
+
+Instance.new("UICorner", iaFrame).CornerRadius = UDim.new(0, 14)
+
+local iaStroke = Instance.new("UIStroke", iaFrame)
+iaStroke.Color = Color3.fromRGB(255, 204, 72)
+iaStroke.Thickness = 2
+
+local iaGrad = Instance.new("UIGradient", iaFrame)
+iaGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.0, Color3.fromRGB(125, 18, 28)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 72, 38)),
+	ColorSequenceKeypoint.new(1.0, Color3.fromRGB(145, 24, 34)),
+})
+iaGrad.Rotation = 135
+
+local iaLights = Instance.new("Frame", iaFrame)
+iaLights.Size = UDim2.new(1, 0, 0, 4)
+iaLights.BackgroundColor3 = Color3.fromRGB(255, 215, 90)
+iaLights.BorderSizePixel = 0
+iaLights.ZIndex = 3
+
+local iaBulbColors = {
+	Color3.fromRGB(255, 65, 65),
+	Color3.fromRGB(80, 255, 130),
+	Color3.fromRGB(255, 225, 85),
+	Color3.fromRGB(110, 215, 255),
+	Color3.fromRGB(255, 95, 165),
+}
+for i = 1, 9 do
+	local bulb = Instance.new("Frame", iaLights)
+	bulb.Size = UDim2.new(0, 6, 0, 6)
+	bulb.Position = UDim2.new(0, 10 + (i - 1) * 25, 0, 1)
+	bulb.BackgroundColor3 = iaBulbColors[(i % #iaBulbColors) + 1]
+	bulb.BorderSizePixel = 0
+	bulb.ZIndex = 4
+	Instance.new("UICorner", bulb).CornerRadius = UDim.new(1, 0)
+end
+
+local iaHeader = Instance.new("Frame", iaFrame)
+iaHeader.Size = UDim2.new(1, 0, 0, 32)
+iaHeader.Position = UDim2.new(0, 0, 0, 5)
+iaHeader.BackgroundTransparency = 1
+
+local iaTitle = Instance.new("TextLabel", iaHeader)
+iaTitle.Size = UDim2.new(1, -38, 1, 0)
+iaTitle.Position = UDim2.new(0, 8, 0, 0)
+iaTitle.BackgroundTransparency = 1
+iaTitle.Font = Enum.Font.Arcade
+iaTitle.Text = "Lardylan IA"
+iaTitle.TextColor3 = Color3.fromRGB(255, 246, 214)
+iaTitle.TextScaled = true
+iaTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local iaMinBtn = Instance.new("TextButton", iaHeader)
+iaMinBtn.Size = UDim2.new(0, 24, 0, 24)
+iaMinBtn.Position = UDim2.new(1, -28, 0.5, -12)
+iaMinBtn.BackgroundColor3 = Color3.fromRGB(190, 32, 42)
+iaMinBtn.BorderSizePixel = 0
+iaMinBtn.Font = Enum.Font.Arcade
+iaMinBtn.Text = "-"
+iaMinBtn.TextColor3 = Color3.fromRGB(255, 250, 220)
+iaMinBtn.TextScaled = true
+Instance.new("UICorner", iaMinBtn).CornerRadius = UDim.new(0, 7)
+
+local iaBody = Instance.new("Frame", iaFrame)
+iaBody.Size = UDim2.new(1, 0, 0, IA_EXPANDED_HEIGHT - 38)
+iaBody.Position = UDim2.new(0, 0, 0, 38)
+iaBody.BackgroundTransparency = 1
+
+local chatScroll = Instance.new("ScrollingFrame", iaBody)
+chatScroll.Size = UDim2.new(1, -16, 1, -54)
+chatScroll.Position = UDim2.new(0, 8, 0, 6)
+chatScroll.BackgroundColor3 = Color3.fromRGB(16, 28, 22)
+chatScroll.BorderSizePixel = 0
+chatScroll.ScrollBarThickness = 4
+chatScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+chatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Instance.new("UICorner", chatScroll).CornerRadius = UDim.new(0, 8)
+
+local chatLayout = Instance.new("UIListLayout", chatScroll)
+chatLayout.Padding = UDim.new(0, 6)
+chatLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local chatPad = Instance.new("UIPadding", chatScroll)
+chatPad.PaddingTop = UDim.new(0, 6)
+chatPad.PaddingBottom = UDim.new(0, 6)
+chatPad.PaddingLeft = UDim.new(0, 6)
+chatPad.PaddingRight = UDim.new(0, 6)
+
+local inputRow = Instance.new("Frame", iaBody)
+inputRow.Size = UDim2.new(1, -16, 0, 34)
+inputRow.Position = UDim2.new(0, 8, 1, -40)
+inputRow.BackgroundTransparency = 1
+
+local chatBox = Instance.new("TextBox", inputRow)
+chatBox.Size = UDim2.new(1, -70, 1, 0)
+chatBox.Position = UDim2.new(0, 0, 0, 0)
+chatBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
+chatBox.BorderSizePixel = 0
+chatBox.ClearTextOnFocus = false
+chatBox.Font = Enum.Font.Arcade
+chatBox.PlaceholderText = "Pregunta algo..."
+chatBox.Text = ""
+chatBox.PlaceholderColor3 = Color3.fromRGB(175, 205, 180)
+chatBox.TextColor3 = Color3.fromRGB(255, 250, 230)
+chatBox.TextScaled = true
+Instance.new("UICorner", chatBox).CornerRadius = UDim.new(0, 8)
+
+local sendBtn = Instance.new("TextButton", inputRow)
+sendBtn.Size = UDim2.new(0, 64, 1, 0)
+sendBtn.Position = UDim2.new(1, -64, 0, 0)
+sendBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 255)
+sendBtn.BorderSizePixel = 0
+sendBtn.Font = Enum.Font.Arcade
+sendBtn.Text = "Enviar"
+sendBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+sendBtn.TextScaled = true
+Instance.new("UICorner", sendBtn).CornerRadius = UDim.new(0, 8)
+
+local msgOrder = 0
+local function appendMessage(sender, text, bgColor)
+	msgOrder += 1
+	local bubble = Instance.new("TextLabel", chatScroll)
+	bubble.LayoutOrder = msgOrder
+	bubble.Size = UDim2.new(1, 0, 0, 0)
+	bubble.AutomaticSize = Enum.AutomaticSize.Y
+	bubble.BackgroundColor3 = bgColor
+	bubble.BorderSizePixel = 0
+	bubble.Font = Enum.Font.Arcade
+	bubble.Text = sender .. ": " .. text
+	bubble.TextColor3 = Color3.fromRGB(255, 250, 230)
+	bubble.TextSize = 11
+	bubble.TextWrapped = true
+	bubble.TextXAlignment = Enum.TextXAlignment.Left
+	bubble.TextYAlignment = Enum.TextYAlignment.Top
+	Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 6)
+
+	local pad = Instance.new("UIPadding", bubble)
+	pad.PaddingTop = UDim.new(0, 5)
+	pad.PaddingBottom = UDim.new(0, 5)
+	pad.PaddingLeft = UDim.new(0, 6)
+	pad.PaddingRight = UDim.new(0, 6)
+
+	task.defer(function()
+		chatScroll.CanvasPosition = Vector2.new(0, chatScroll.CanvasSize.Y.Offset + 200)
+	end)
+end
+
+local function answerStrictlyToQuestion(rawQuestion)
+	local q = string.lower(tostring(rawQuestion or ""))
+	q = q:gsub("^%s+", ""):gsub("%s+$", "")
+	if q == "" then
+		return "Escribe tu pregunta antes de enviar."
+	end
+
+	if q:find("key") or q:find("aimbot") then
+		if St.isAimbotKeyExpired and St.isAimbotKeyExpired() then
+			return "La key actual ya expiro (24h). Usa la ventana AIMBOT KEY o toca GKey."
+		end
+		return "Key configurada: " .. tostring(St.aimbotKeyValue or "AIMBOT_LARDYLAN_V3_9v4k8fp8n9p_jhjui24")
+	end
+
+	if q:find("musica") or q:find("música") or q:find("boombox") or q:find("bombox") or q:find("id") then
+		if q:find("parar") or q:find("stop") or q:find("apagar") then
+			if St.stopBoomboxMusic then St.stopBoomboxMusic() end
+			return "Musica detenida."
+		end
+		local idMatch = q:match("%d+")
+		if idMatch and St.playBoomboxMusic then
+			St.playBoomboxMusic(idMatch)
+			return "Reproduciendo ID " .. idMatch .. " en radio de 35 studs."
+		end
+		return "Abre bombox -> music B3 universal, pon el ID y toca producir musica."
+	end
+
+	if q:find("zombie") then
+		if St.toggleZombieAnimations then St.toggleZombieAnimations(not St.zombieActive) end
+		return St.zombieActive and "Zombie Run activado." or "Zombie Run desactivado."
+	end
+
+	if q:find("vampire") then
+		if St.toggleVampireAnimations then St.toggleVampireAnimations(not St.vampireActive) end
+		return St.vampireActive and "Animation Vampire activado." or "Animation Vampire desactivado."
+	end
+
+	if q:find("boy") or q:find("skin") or q:find("shoulder") then
+		if St.toggleBoyShoulderVisual then St.toggleBoyShoulderVisual(not St.boyShoulderActive) end
+		return St.boyShoulderActive and "Boy-Avatar-Shoulder activado." or "Boy-Avatar-Shoulder desactivado."
+	end
+
+	local copyUser = q:match("^copia%s+([%w_]+)") or q:match("^copy%s+([%w_]+)")
+	if copyUser and St.copyAvatarVisual then
+		local ok, status = St.copyAvatarVisual(copyUser, false)
+		return ok and ("Avatar de " .. copyUser .. " copiado.") or ("No se pudo copiar: " .. tostring(status))
+	end
+
+	if q:find("minim") then
+		return "Usa el boton - arriba a la derecha de Lardylan IA para minimizar."
+	end
+
+	return "Respuesta a '" .. rawQuestion .. "': solo manejo funciones de Lardylan Copy Avatar V3 (key, aimbot, boombox, zombie, vampire, boy skin o copia <user>)."
+end
+
+local function submitQuestion()
+	local text = chatBox.Text
+	if text:gsub("%s+", "") == "" then return end
+	chatBox.Text = ""
+	appendMessage("Tu", text, Color3.fromRGB(48, 30, 82))
+	local reply = answerStrictlyToQuestion(text)
+	appendMessage("IA", reply, Color3.fromRGB(28, 72, 48))
+end
+
+sendBtn.MouseButton1Click:Connect(submitQuestion)
+chatBox.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		submitQuestion()
+	end
+end)
+
+iaMinBtn.MouseButton1Click:Connect(function()
+	if iaAnimating then return end
+	iaAnimating = true
+	iaMinimized = not iaMinimized
+
+	local targetSize = iaMinimized
+		and UDim2.new(0, iaFrame.Size.X.Offset, 0, IA_COLLAPSED_HEIGHT)
+		or UDim2.new(0, iaFrame.Size.X.Offset, 0, IA_EXPANDED_HEIGHT)
+
+	local tween = TweenService:Create(
+		iaFrame,
+		TweenInfo.new(iaMinimized and 0.55 or 0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+		{ Size = targetSize }
+	)
+	tween:Play()
+	tween.Completed:Connect(function()
+		iaAnimating = false
+	end)
+end)
+
+local iaDragging, iaDragInput, iaDragStart, iaStartPos = false, nil, nil, nil
+iaFrame.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		iaDragging = true
+		iaDragStart = input.Position
+		iaStartPos = iaFrame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				iaDragging = false
+			end
+		end)
+	end
+end)
+iaFrame.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
+		iaDragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == iaDragInput and iaDragging then
+		local delta = input.Position - iaDragStart
+		iaFrame.Position = UDim2.new(
+			iaStartPos.X.Scale,
+			iaStartPos.X.Offset + delta.X,
+			iaStartPos.Y.Scale,
+			iaStartPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+appendMessage("IA", "Lista. Preguntame por key, aimbot, boombox, animaciones o copia <user>.", Color3.fromRGB(28, 72, 48))
