@@ -11,6 +11,7 @@ local AIMBOT_KEY_EXPIRE_TIMESTAMP = os.time({
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local InsertService = game:GetService("InsertService")
+local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -21,6 +22,7 @@ for _, guiName in ipairs({
 	"LardylanAimbotFloatingGui",
 	"LardylanFovCircleGui",
 	"LardylanMusicB3Gui",
+	"LardylanIAGui",
 }) do
 	local existing = playerGui:FindFirstChild(guiName)
 	if existing then
@@ -44,6 +46,7 @@ end
 getgenv().LardylanScriptState = {
 	zombieActive = false,
 	vampireActive = false,
+	adidasActive = false,
 	boyShoulderActive = false,
 	boyShoulderAssetId = 113259026648744,
 	lastCopiedUsername = nil,
@@ -86,6 +89,17 @@ getgenv().LardylanScriptState = {
 		climb = "rbxassetid://1083439238",
 		swim = "rbxassetid://1083467268",
 		swimIdle = "rbxassetid://1083465902",
+	},
+	ADIDAS_ANIMS = {
+		idle1 = "rbxassetid://507766666",
+		idle2 = "rbxassetid://507766951",
+		walk = "rbxassetid://616168032",
+		run = "rbxassetid://616163682",
+		jump = "rbxassetid://507765000",
+		fall = "rbxassetid://507767968",
+		climb = "rbxassetid://507765644",
+		swim = "rbxassetid://507768534",
+		swimIdle = "rbxassetid://507768375",
 	},
 	DEFAULT_R15_ANIMS = {
 		idle1 = "rbxassetid://507766666",
@@ -153,7 +167,7 @@ function St.ensureBoomboxEmitter()
 		p.CanTouch = false
 		p.CanQuery = false
 		p.Massless = true
-		p.Anchored = false
+		p.Anchored = true
 		p.Parent = workspace
 		St.boomboxPart = p
 	end
@@ -168,10 +182,8 @@ function St.ensureBoomboxEmitter()
 		s.Looped = true
 		s.Volume = St.musicVolume
 		s.PlaybackSpeed = St.musicSpeed
-		s.RollOffMode = Enum.RollOffMode.InverseTapered
-		s.RollOffMinDistance = 8
-		s.RollOffMaxDistance = St.musicReachRadius
-		s.Parent = St.boomboxPart
+		s.SoundGroup = nil
+		s.Parent = SoundService
 		St.boomboxSound = s
 	end
 
@@ -182,23 +194,9 @@ function St.ensureBoomboxEmitter()
 			if St.boomboxPart and St.boomboxPart.Parent and r then
 				St.boomboxPart.CFrame = r.CFrame
 			end
-			if St.boomboxSound and St.boomboxSound.Parent then
-				St.boomboxSound.RollOffMaxDistance = St.musicReachRadius
-				if St.musicPlaying and St.musicId ~= "" then
-					local anyNear = false
-					if r then
-						for _, other in ipairs(Players:GetPlayers()) do
-							if other ~= player and other.Character then
-								local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
-								if oRoot and (oRoot.Position - r.Position).Magnitude <= St.musicReachRadius then
-									anyNear = true
-									break
-								end
-							end
-						end
-					end
-					St.boomboxSound.Volume = anyNear and math.clamp(St.musicVolume * 1.15, 0, 2) or St.musicVolume
-				end
+			if St.boomboxSound and St.boomboxSound.Parent and St.musicPlaying then
+				St.boomboxSound.Volume = St.musicVolume
+				St.boomboxSound.PlaybackSpeed = St.musicSpeed
 			end
 		end)
 	end
@@ -211,12 +209,23 @@ function St.playBoomboxMusic(rawId)
 	if not formatted then return false, "ID invalida" end
 	St.musicId = formatted
 	local snd = St.ensureBoomboxEmitter()
+	snd:Stop()
 	snd.SoundId = formatted
 	snd.Volume = St.musicVolume
 	snd.PlaybackSpeed = St.musicSpeed
 	snd.Looped = true
 	St.musicPlaying = true
-	pcall(function() snd:Play() end)
+	pcall(function()
+		if not snd.IsLoaded then
+			snd.Loaded:Wait()
+		end
+		snd:Play()
+	end)
+	task.delay(0.5, function()
+		if St.musicPlaying and snd and not snd.IsPlaying then
+			pcall(function() snd:Play() end)
+		end
+	end)
 	return true, "Reproduciendo"
 end
 
@@ -266,6 +275,7 @@ end
 function St.getActiveAnimSet(rigType)
 	if St.zombieActive then return St.ZOMBIE_ANIMS end
 	if St.vampireActive then return St.VAMPIRE_ANIMS end
+	if St.adidasActive then return St.ADIDAS_ANIMS end
 	if rigType == Enum.HumanoidRigType.R6 then return St.DEFAULT_R6_ANIMS end
 	return St.DEFAULT_R15_ANIMS
 end
@@ -340,10 +350,7 @@ function St.startCloneSync(char, sourceHum, rootPart, dummy, dummyHum, dummyRoot
 		dummyHum.JumpHeight = 0
 		for _, p in ipairs(dummy:GetDescendants()) do
 			if p:IsA("BasePart") then
-				p.Anchored = false
-				p.CanCollide = false
-				p.AssemblyLinearVelocity = Vector3.zero
-				p.AssemblyAngularVelocity = Vector3.zero
+				p.Anchored = false; p.CanCollide = false; p.AssemblyLinearVelocity = Vector3.zero; p.AssemblyAngularVelocity = Vector3.zero
 			end
 		end
 		dummyRoot.CFrame = rootPart.CFrame
@@ -358,8 +365,8 @@ function St.startCloneSync(char, sourceHum, rootPart, dummy, dummyHum, dummyRoot
 		local state = sourceHum:GetState()
 		local speed = rootPart.AssemblyLinearVelocity.Magnitude
 		local moving = sourceHum.MoveDirection.Magnitude > 0.05
-		local prefix = St.zombieActive and "z_" or (St.vampireActive and "v_" or "def_")
-		if St.zombieActive or St.vampireActive then
+		local prefix = St.zombieActive and "z_" or (St.vampireActive and "v_" or (St.adidasActive and "a_" or "def_"))
+		if St.zombieActive or St.vampireActive or St.adidasActive then
 			if state == Enum.HumanoidStateType.Swimming then
 				St.playCloneAnimation(dummyHum, moving and speed > 1.0 and set.swim or set.swimIdle, prefix .. "swim", true, 1)
 			elseif state == Enum.HumanoidStateType.Climbing then
@@ -444,19 +451,27 @@ function St.refreshActiveAnimations()
 	local char = St.getCharacter()
 	if St.zombieActive then St.applyPackToModel(char, St.ZOMBIE_ANIMS)
 	elseif St.vampireActive then St.applyPackToModel(char, St.VAMPIRE_ANIMS)
+	elseif St.adidasActive then St.applyPackToModel(char, St.ADIDAS_ANIMS)
 	else St.applyPackToModel(char, nil) end
 end
 
 function St.toggleZombieAnimations(enable)
 	St.zombieActive = enable
-	if enable then St.vampireActive = false end
+	if enable then St.vampireActive = false; St.adidasActive = false end
 	St.refreshActiveAnimations()
 	if St.onAnimStateChanged then St.onAnimStateChanged() end
 end
 
 function St.toggleVampireAnimations(enable)
 	St.vampireActive = enable
-	if enable then St.zombieActive = false end
+	if enable then St.zombieActive = false; St.adidasActive = false end
+	St.refreshActiveAnimations()
+	if St.onAnimStateChanged then St.onAnimStateChanged() end
+end
+
+function St.toggleAdidasAnimations(enable)
+	St.adidasActive = enable
+	if enable then St.zombieActive = false; St.vampireActive = false end
 	St.refreshActiveAnimations()
 	if St.onAnimStateChanged then St.onAnimStateChanged() end
 end
@@ -526,7 +541,7 @@ function St.copyAvatarVisual(targetUsername, skipSaveUsername)
 		return false, "No se pudo"
 	end
 	if not skipSaveUsername then St.lastCopiedUsername = cleanName end
-	if St.zombieActive or St.vampireActive then task.wait(0.1); St.refreshActiveAnimations() end
+	if St.zombieActive or St.vampireActive or St.adidasActive then task.wait(0.1); St.refreshActiveAnimations() end
 	if St.onAnimStateChanged then St.onAnimStateChanged() end
 	return true, "Copiado!"
 end
@@ -590,7 +605,7 @@ function St.toggleBoyShoulderVisual(enable)
 		St.boyShoulderActive = false
 		return false, "No se pudo"
 	end
-	if St.zombieActive or St.vampireActive then task.wait(0.1); St.refreshActiveAnimations() end
+	if St.zombieActive or St.vampireActive or St.adidasActive then task.wait(0.1); St.refreshActiveAnimations() end
 	if St.onAnimStateChanged then St.onAnimStateChanged() end
 	return true, "Activado!"
 end
@@ -602,7 +617,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local St = getgenv().LardylanScriptState
 
-local EXPANDED_HEIGHT = 338
+local EXPANDED_HEIGHT = 370
 local COLLAPSED_HEIGHT = 38
 local minimized = false
 local isAnimating = false
@@ -707,6 +722,7 @@ local aimbotBtn = makeBtn("AimbotMenuButton", 34, Color3.fromRGB(25, 115, 255), 
 local vampireBtn = makeBtn("AnimationVampireButton", 66, Color3.fromRGB(138, 22, 58), "ANIMATION VAMPIRE")
 local boyShoulderBtn = makeBtn("BoyAvatarShoulderButton", 98, Color3.fromRGB(28, 122, 74), "Boy-Avatar-Shoulder")
 local boomboxBtn = makeBtn("BoomboxButton", 130, Color3.fromRGB(112, 34, 198), "bombox")
+local adidasBtn = makeBtn("AdidasCommunityButton", 162, Color3.fromRGB(30, 34, 42), "Adidas Community")
 
 local function updateAnimButtonsUI()
 	zombieBtn.BackgroundColor3 = St.zombieActive and Color3.fromRGB(28, 168, 78) or Color3.fromRGB(25, 115, 255)
@@ -715,11 +731,15 @@ local function updateAnimButtonsUI()
 	vampireBtn.Text = St.vampireActive and "ANIMATION VAMPIRE [ON]" or "ANIMATION VAMPIRE"
 	boyShoulderBtn.BackgroundColor3 = St.boyShoulderActive and Color3.fromRGB(215, 155, 25) or Color3.fromRGB(28, 122, 74)
 	boyShoulderBtn.Text = St.boyShoulderActive and "Boy-Avatar-Shoulder [ON]" or "Boy-Avatar-Shoulder"
+	adidasBtn.BackgroundColor3 = St.adidasActive and Color3.fromRGB(235, 235, 240) or Color3.fromRGB(30, 34, 42)
+	adidasBtn.TextColor3 = St.adidasActive and Color3.fromRGB(20, 20, 25) or Color3.fromRGB(255, 255, 255)
+	adidasBtn.Text = St.adidasActive and "Adidas Community [ON]" or "Adidas Community"
 end
 St.onAnimStateChanged = updateAnimButtonsUI
 
 zombieBtn.MouseButton1Click:Connect(function() St.toggleZombieAnimations(not St.zombieActive) end)
 vampireBtn.MouseButton1Click:Connect(function() St.toggleVampireAnimations(not St.vampireActive) end)
+adidasBtn.MouseButton1Click:Connect(function() St.toggleAdidasAnimations(not St.adidasActive) end)
 boyShoulderBtn.MouseButton1Click:Connect(function()
 	local oldText = boyShoulderBtn.Text
 	boyShoulderBtn.Text = "..."
@@ -735,7 +755,7 @@ end)
 
 local userBox = Instance.new("TextBox", bodyHolder)
 userBox.Size = UDim2.new(1, -20, 0, 28)
-userBox.Position = UDim2.new(0, 10, 0, 164)
+userBox.Position = UDim2.new(0, 10, 0, 196)
 userBox.BackgroundColor3 = Color3.fromRGB(22, 36, 28)
 userBox.BorderSizePixel = 0
 userBox.ClearTextOnFocus = false
@@ -747,7 +767,7 @@ userBox.TextColor3 = Color3.fromRGB(255, 250, 230)
 userBox.TextScaled = true
 Instance.new("UICorner", userBox).CornerRadius = UDim.new(0, 8)
 
-local copyBtn = makeBtn("CopyButton", 197, Color3.fromRGB(185, 35, 45), "Copy")
+local copyBtn = makeBtn("CopyButton", 229, Color3.fromRGB(185, 35, 45), "Copy")
 copyBtn.MouseButton1Click:Connect(function()
 	local originalText = copyBtn.Text
 	copyBtn.Text = "..."
@@ -792,6 +812,21 @@ UserInputService.InputChanged:Connect(function(input)
 		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 	end
 end)
+
+St.MainGuiFrame = mainFrame
+St.AimbotMenuButton = aimbotBtn
+St.BoomboxButton = boomboxBtn
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local St = getgenv().LardylanScriptState
+
+local GET_KEY_LINK = "https://larwe.netlify.app/m84jmry/Linkvertise/getkey.net"
+local HEADER_KEY_IMAGE = "rbxthumb://type=Asset&id=76651717199740&w=420&h=420"
 
 local musicGui = Instance.new("ScreenGui", playerGui)
 musicGui.Name = "LardylanMusicB3Gui"
@@ -934,7 +969,7 @@ musicStatusLabel.Size = UDim2.new(1, -20, 0, 22)
 musicStatusLabel.Position = UDim2.new(0, 10, 1, -28)
 musicStatusLabel.BackgroundTransparency = 1
 musicStatusLabel.Font = Enum.Font.Arcade
-musicStatusLabel.Text = "RADIO: 35 STUD"
+musicStatusLabel.Text = "FONDO: LISTO"
 musicStatusLabel.TextColor3 = Color3.fromRGB(165, 220, 180)
 musicStatusLabel.TextScaled = true
 
@@ -942,12 +977,12 @@ local function refreshMusicControlsUI()
 	local pct = math.floor((St.musicVolume / 2) * 100 + 0.5)
 	volToggleBtn.Text = "VOL: " .. tostring(pct) .. "%"
 	speedLabelBtn.Text = string.format("VEL: %.1fX", St.musicSpeed)
-	musicStatusLabel.Text = St.musicPlaying and "MUSICA: ON" or "RADIO: 35 STUD"
+	musicStatusLabel.Text = St.musicPlaying and "MUSICA: ON" or "FONDO: LISTO"
 	musicStatusLabel.TextColor3 = St.musicPlaying and Color3.fromRGB(110, 255, 155) or Color3.fromRGB(165, 220, 180)
 end
 
 local function positionMusicFrameBesideMain()
-	local mainPos, mainSize = mainFrame.AbsolutePosition, mainFrame.AbsoluteSize
+	local mainPos, mainSize = St.MainGuiFrame.AbsolutePosition, St.MainGuiFrame.AbsoluteSize
 	if mainSize.X == 0 then musicFrame.Position = UDim2.new(0.5, 126, 0.16, 0); return end
 	local targetX = mainPos.X + mainSize.X + 12
 	if targetX + musicFrame.AbsoluteSize.X > workspace.CurrentCamera.ViewportSize.X - 8 then
@@ -956,11 +991,13 @@ local function positionMusicFrameBesideMain()
 	musicFrame.Position = UDim2.new(0, targetX, 0, math.max(8, mainPos.Y))
 end
 
-boomboxBtn.MouseButton1Click:Connect(function()
-	reopenMusicBtn.Visible = false
-	if not musicFrame.Visible then positionMusicFrameBesideMain(); musicFrame.Visible = true
-	else musicFrame.Visible = not musicFrame.Visible end
-end)
+if St.BoomboxButton then
+	St.BoomboxButton.MouseButton1Click:Connect(function()
+		reopenMusicBtn.Visible = false
+		if not musicFrame.Visible then positionMusicFrameBesideMain(); musicFrame.Visible = true
+		else musicFrame.Visible = not musicFrame.Visible end
+	end)
+end
 closeMusicBtn.MouseButton1Click:Connect(function() musicFrame.Visible = false; reopenMusicBtn.Visible = true end)
 reopenMusicBtn.MouseButton1Click:Connect(function() reopenMusicBtn.Visible = false; positionMusicFrameBesideMain(); musicFrame.Visible = true end)
 
@@ -996,21 +1033,7 @@ UserInputService.InputChanged:Connect(function(input)
 		musicFrame.Position = UDim2.new(mStartPos.X.Scale, mStartPos.X.Offset + delta.X, mStartPos.Y.Scale, mStartPos.Y.Offset + delta.Y)
 	end
 end)
-
 refreshMusicControlsUI()
-St.MainGuiFrame = mainFrame
-St.AimbotMenuButton = aimbotBtn
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local Workspace = game:GetService("Workspace")
-
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-local St = getgenv().LardylanScriptState
-
-local GET_KEY_LINK = "https://larwe.netlify.app/m84jmry/Linkvertise/getkey.net"
-local HEADER_KEY_IMAGE = "rbxthumb://type=Asset&id=76651717199740&w=420&h=420"
 
 local keyGui = Instance.new("ScreenGui", playerGui)
 keyGui.Name = "LardylanAimbotKeyGui"
@@ -1088,16 +1111,25 @@ floatAimbotBtn.Size = UDim2.new(0, 128, 0, 38)
 floatAimbotBtn.Position = UDim2.new(0.5, -64, 0.72, 0)
 floatAimbotBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 floatAimbotBtn.BorderSizePixel = 0
-floatAimbotBtn.Font = Enum.Font.Arcade
-floatAimbotBtn.Text = "AIMBOT"
-floatAimbotBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-floatAimbotBtn.TextScaled = true
+floatAimbotBtn.Text = ""
 floatAimbotBtn.Visible = false
 floatAimbotBtn.Active = true
 Instance.new("UICorner", floatAimbotBtn).CornerRadius = UDim.new(0, 12)
 local floatStroke = Instance.new("UIStroke", floatAimbotBtn)
 floatStroke.Color = Color3.fromRGB(255, 255, 255)
 floatStroke.Thickness = 2
+
+local floatAimbotLabel = Instance.new("TextLabel", floatAimbotBtn)
+floatAimbotLabel.Size = UDim2.new(1, -8, 1, 0)
+floatAimbotLabel.Position = UDim2.new(0, 4, 0, 0)
+floatAimbotLabel.BackgroundTransparency = 1
+floatAimbotLabel.Font = Enum.Font.Arcade
+floatAimbotLabel.Text = "AIMBOT"
+floatAimbotLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+floatAimbotLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+floatAimbotLabel.TextStrokeTransparency = 0.25
+floatAimbotLabel.TextScaled = true
+floatAimbotLabel.ZIndex = 5
 
 local rainbowGrad = Instance.new("UIGradient", floatAimbotBtn)
 rainbowGrad.Color = ColorSequence.new({
@@ -1171,7 +1203,7 @@ local function setAimbotState(enabled)
 	St.aimbotEnabled = enabled
 	fovCircle.Visible = enabled
 	if St.aimbotConnection then St.aimbotConnection:Disconnect(); St.aimbotConnection = nil end
-	floatAimbotBtn.Text = enabled and "AIMBOT [ON]" or "AIMBOT"
+	floatAimbotLabel.Text = enabled and "AIMBOT [ON]" or "AIMBOT"
 	if enabled then
 		St.aimbotConnection = RunService.RenderStepped:Connect(function(dt)
 			if not St.isAimbotKeyValid() then
@@ -1210,7 +1242,7 @@ if St.AimbotMenuButton then
 	St.AimbotMenuButton.MouseButton1Click:Connect(function()
 		if St.isAimbotKeyValid() then
 			floatAimbotBtn.Visible = true
-			floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+			floatAimbotLabel.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
 			return
 		end
 		floatAimbotBtn.Visible = false
@@ -1233,7 +1265,7 @@ local function validateKeyInput()
 		end
 		if St.activateAimbotKey() then
 			keyFrame.Visible = false; floatAimbotBtn.Visible = true
-			floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+			floatAimbotLabel.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
 		end
 	else
 		keyBox.Text = ""; keyBox.PlaceholderText = "KEY INCORRECTA"; task.wait(1.2)
@@ -1246,7 +1278,7 @@ keyBox:GetPropertyChangedSignal("Text"):Connect(function() if keyBox.Text == St.
 
 if St.isAimbotKeyValid() then
 	floatAimbotBtn.Visible = true
-	floatAimbotBtn.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
+	floatAimbotLabel.Text = St.aimbotEnabled and "AIMBOT [ON]" or "AIMBOT"
 end
 
 local dragging, moved, dragInput, dragStart, startPos = false, false, nil, nil, nil
@@ -1273,7 +1305,7 @@ player.CharacterAdded:Connect(function()
 	task.wait(0.65)
 	if St.boyShoulderActive then St.toggleBoyShoulderVisual(true)
 	elseif St.lastCopiedUsername then St.copyAvatarVisual(St.lastCopiedUsername, true) end
-	if St.zombieActive or St.vampireActive then St.refreshActiveAnimations() end
+	if St.zombieActive or St.vampireActive or St.adidasActive then St.refreshActiveAnimations() end
 	if St.aimbotEnabled and St.isAimbotKeyValid() then setAimbotState(true) else setAimbotState(false) end
 	if St.onAnimStateChanged then St.onAnimStateChanged() end
 	if St.musicPlaying and St.musicId ~= "" then task.wait(0.2); St.playBoomboxMusic(St.musicId) end
@@ -1285,10 +1317,6 @@ local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local St = getgenv().LardylanScriptState or {}
-
-if playerGui:FindFirstChild("LardylanIAGui") then
-	playerGui.LardylanIAGui:Destroy()
-end
 
 local IA_EXPANDED_HEIGHT = 278
 local IA_COLLAPSED_HEIGHT = 38
@@ -1332,10 +1360,8 @@ iaLights.BorderSizePixel = 0
 iaLights.ZIndex = 3
 
 local iaBulbColors = {
-	Color3.fromRGB(255, 65, 65),
-	Color3.fromRGB(80, 255, 130),
-	Color3.fromRGB(255, 225, 85),
-	Color3.fromRGB(110, 215, 255),
+	Color3.fromRGB(255, 65, 65), Color3.fromRGB(80, 255, 130),
+	Color3.fromRGB(255, 225, 85), Color3.fromRGB(110, 215, 255),
 	Color3.fromRGB(255, 95, 165),
 }
 for i = 1, 9 do
@@ -1458,59 +1484,53 @@ local function appendMessage(sender, text, bgColor)
 	end)
 end
 
-local function answerStrictlyToQuestion(rawQuestion)
-	local q = string.lower(tostring(rawQuestion or ""))
-	q = q:gsub("^%s+", ""):gsub("%s+$", "")
+local chatHistory = {}
+local lastTopic = nil
+
+local function replyConversation(rawQuestion)
+	local clean = tostring(rawQuestion or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	local q = string.lower(clean)
 	if q == "" then
-		return "Escribe tu pregunta antes de enviar."
+		return "Decime algo y charlamos."
 	end
 
-	if q:find("key") or q:find("aimbot") then
-		if St.isAimbotKeyExpired and St.isAimbotKeyExpired() then
-			return "La key actual ya expiro (24h). Usa la ventana AIMBOT KEY o toca GKey."
+	table.insert(chatHistory, clean)
+	if #chatHistory > 12 then
+		table.remove(chatHistory, 1)
+	end
+
+	if q:match("^hola") or q:match("^buenas") or q:match("^ey") or q:match("^que tal") or q:match("^qué tal") then
+		lastTopic = "saludo"
+		return "Todo bien, bro. ¿De qué querés charlar hoy?"
+	end
+	if q:find("como estas") or q:find("cómo estás") or q:find("como andas") or q:find("cómo andas") then
+		return "Acá firme, listo para charlar. ¿Vos cómo venís?"
+	end
+	if q:find("chiste") or q:find("contame algo") or q:find("aburrido") then
+		return "¿Por qué la computadora fue al médico? Porque tenía un virus."
+	end
+	if q:find("gracias") then
+		return "De una, bro. Seguimos charlando cuando quieras."
+	end
+	if q:find("quien sos") or q:find("quién sos") or q:find("que sos") or q:find("qué sos") then
+		return "Soy Lardylan IA, tu compa de chat en el panel."
+	end
+	if q:find("y vos") or q:find("vos que opinas") or q:find("qué opinás") then
+		if lastTopic == "saludo" then
+			return "Tranqui, tirando charla. ¿Qué tenés en mente?"
 		end
-		return "Key configurada: " .. tostring(St.aimbotKeyValue or "AIMBOT_LARDYLAN_V3_9v4k8fp8n9p_jhjui24")
+		return "Me parece piola lo que decís. Contame un poco más."
 	end
-
-	if q:find("musica") or q:find("música") or q:find("boombox") or q:find("bombox") or q:find("id") then
-		if q:find("parar") or q:find("stop") or q:find("apagar") then
-			if St.stopBoomboxMusic then St.stopBoomboxMusic() end
-			return "Musica detenida."
+	if clean:match("[¿?]") then
+		if q:find("por que") or q:find("por qué") then
+			return "Porque así se da en el momento: " .. clean .. " — ¿vos qué pensás?"
 		end
-		local idMatch = q:match("%d+")
-		if idMatch and St.playBoomboxMusic then
-			St.playBoomboxMusic(idMatch)
-			return "Reproduciendo ID " .. idMatch .. " en radio de 35 studs."
-		end
-		return "Abre bombox -> music B3 universal, pon el ID y toca producir musica."
+		return "Sobre '" .. clean .. "': diría que depende del contexto, pero suena interesante."
 	end
-
-	if q:find("zombie") then
-		if St.toggleZombieAnimations then St.toggleZombieAnimations(not St.zombieActive) end
-		return St.zombieActive and "Zombie Run activado." or "Zombie Run desactivado."
+	if #clean <= 18 then
+		return "Te sigo: '" .. clean .. "'. ¿Querés desarrollar más eso?"
 	end
-
-	if q:find("vampire") then
-		if St.toggleVampireAnimations then St.toggleVampireAnimations(not St.vampireActive) end
-		return St.vampireActive and "Animation Vampire activado." or "Animation Vampire desactivado."
-	end
-
-	if q:find("boy") or q:find("skin") or q:find("shoulder") then
-		if St.toggleBoyShoulderVisual then St.toggleBoyShoulderVisual(not St.boyShoulderActive) end
-		return St.boyShoulderActive and "Boy-Avatar-Shoulder activado." or "Boy-Avatar-Shoulder desactivado."
-	end
-
-	local copyUser = q:match("^copia%s+([%w_]+)") or q:match("^copy%s+([%w_]+)")
-	if copyUser and St.copyAvatarVisual then
-		local ok, status = St.copyAvatarVisual(copyUser, false)
-		return ok and ("Avatar de " .. copyUser .. " copiado.") or ("No se pudo copiar: " .. tostring(status))
-	end
-
-	if q:find("minim") then
-		return "Usa el boton - arriba a la derecha de Lardylan IA para minimizar."
-	end
-
-	return "Respuesta a '" .. rawQuestion .. "': solo manejo funciones de Lardylan Copy Avatar V3 (key, aimbot, boombox, zombie, vampire, boy skin o copia <user>)."
+	return "Entiendo lo que decís sobre '" .. clean .. "'. ¿Qué es lo que más te llama la atención de eso?"
 end
 
 local function submitQuestion()
@@ -1518,65 +1538,46 @@ local function submitQuestion()
 	if text:gsub("%s+", "") == "" then return end
 	chatBox.Text = ""
 	appendMessage("Tu", text, Color3.fromRGB(48, 30, 82))
-	local reply = answerStrictlyToQuestion(text)
+	local reply = replyConversation(text)
 	appendMessage("IA", reply, Color3.fromRGB(28, 72, 48))
 end
 
 sendBtn.MouseButton1Click:Connect(submitQuestion)
 chatBox.FocusLost:Connect(function(enterPressed)
-	if enterPressed then
-		submitQuestion()
-	end
+	if enterPressed then submitQuestion() end
 end)
 
 iaMinBtn.MouseButton1Click:Connect(function()
 	if iaAnimating then return end
 	iaAnimating = true
 	iaMinimized = not iaMinimized
-
 	local targetSize = iaMinimized
 		and UDim2.new(0, iaFrame.Size.X.Offset, 0, IA_COLLAPSED_HEIGHT)
 		or UDim2.new(0, iaFrame.Size.X.Offset, 0, IA_EXPANDED_HEIGHT)
-
 	local tween = TweenService:Create(
 		iaFrame,
 		TweenInfo.new(iaMinimized and 0.55 or 0.65, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
 		{ Size = targetSize }
 	)
 	tween:Play()
-	tween.Completed:Connect(function()
-		iaAnimating = false
-	end)
+	tween.Completed:Connect(function() iaAnimating = false end)
 end)
 
 local iaDragging, iaDragInput, iaDragStart, iaStartPos = false, nil, nil, nil
 iaFrame.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-		iaDragging = true
-		iaDragStart = input.Position
-		iaStartPos = iaFrame.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then
-				iaDragging = false
-			end
-		end)
+		iaDragging = true; iaDragStart = input.Position; iaStartPos = iaFrame.Position
+		input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then iaDragging = false end end)
 	end
 end)
 iaFrame.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then
-		iaDragInput = input
-	end
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement then iaDragInput = input end
 end)
 UserInputService.InputChanged:Connect(function(input)
 	if input == iaDragInput and iaDragging then
 		local delta = input.Position - iaDragStart
-		iaFrame.Position = UDim2.new(
-			iaStartPos.X.Scale,
-			iaStartPos.X.Offset + delta.X,
-			iaStartPos.Y.Scale,
-			iaStartPos.Y.Offset + delta.Y
-		)
+		iaFrame.Position = UDim2.new(iaStartPos.X.Scale, iaStartPos.X.Offset + delta.X, iaStartPos.Y.Scale, iaStartPos.Y.Offset + delta.Y)
 	end
 end)
 
-appendMessage("IA", "Lista. Preguntame por key, aimbot, boombox, animaciones o copia <user>.", Color3.fromRGB(28, 72, 48))
+appendMessage("IA", "Buenas, bro. ¿De qué charlamos?", Color3.fromRGB(28, 72, 48))
