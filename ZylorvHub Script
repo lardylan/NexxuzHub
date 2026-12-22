@@ -1,0 +1,737 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local VALID_KEY = "ZylorvHub_KEY-9F4A-2C8E-71B0-DELTA"
+local KEY_LINK = "https://larwe.netlify.app/c4hl9wd/GenerateKey/21/12/26.com"
+local ICON_ASSET = "rbxthumb://type=Asset&id=134857537081311&w=420&h=420"
+
+local localPlayer = Players.LocalPlayer
+
+local function getSafeGuiParent()
+	local ok, result = pcall(function()
+		local test = Instance.new("Folder")
+		test.Name = "ZylorvProbe"
+		test.Parent = CoreGui
+		test:Destroy()
+		return CoreGui
+	end)
+	if ok and result then
+		return CoreGui
+	end
+	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
+	return playerGui
+end
+
+local function copyToClipboard(text)
+	local fn = (typeof(setclipboard) == "function" and setclipboard)
+		or (typeof(toclipboard) == "function" and toclipboard)
+		or (typeof(set_clipboard) == "function" and set_clipboard)
+		or (syn and typeof(syn.write_clipboard) == "function" and syn.write_clipboard)
+	if fn then
+		pcall(fn, text)
+		return true
+	end
+	return false
+end
+
+local guiParent = getSafeGuiParent()
+if not guiParent then
+	return
+end
+
+local existing = guiParent:FindFirstChild("ZylorvHub_GUI")
+if existing then
+	existing:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ZylorvHub_GUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = guiParent
+
+local states = {
+	spin = false,
+	float = false,
+	infJump = false,
+	placa = false
+}
+
+local hubOpen = false
+local isAnimatingHub = false
+local hubFullSize = UDim2.fromOffset(390, 295)
+local hubClosedSize = UDim2.fromOffset(390, 0)
+
+local spinAngular = nil
+local spinAttachment = nil
+local spinBodyAngular = nil
+
+local floatBodyVel = nil
+local floatTargetY = nil
+local floatInitialized = false
+
+local placaPart = nil
+local placaBaseY = nil
+
+local function getCharacterParts()
+	local char = localPlayer.Character
+	if not char then
+		return nil, nil, nil
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not hrp then
+		return nil, nil, nil
+	end
+	return char, hum, hrp
+end
+
+local function clearSpinForces()
+	if spinAngular then
+		spinAngular:Destroy()
+		spinAngular = nil
+	end
+	if spinAttachment then
+		spinAttachment:Destroy()
+		spinAttachment = nil
+	end
+	if spinBodyAngular then
+		spinBodyAngular:Destroy()
+		spinBodyAngular = nil
+	end
+end
+
+local function clearFloatForces()
+	if floatBodyVel then
+		floatBodyVel:Destroy()
+		floatBodyVel = nil
+	end
+	floatTargetY = nil
+	floatInitialized = false
+end
+
+local function clearPlacaPart()
+	if placaPart then
+		placaPart:Destroy()
+		placaPart = nil
+	end
+	placaBaseY = nil
+end
+
+local function ensurePlacaPart(hrp)
+	if not placaPart or not placaPart.Parent then
+		local part = Instance.new("Part")
+		part.Name = "ZylorvPlaca"
+		part.Size = Vector3.new(10, 1, 10)
+		part.Anchored = true
+		part.CanCollide = true
+		part.Transparency = 1
+		part.Material = Enum.Material.SmoothPlastic
+		part.CastShadow = false
+		part.Parent = workspace
+		placaPart = part
+	end
+	local footY = hrp.Position.Y - 3.5
+	if placaBaseY == nil then
+		placaBaseY = footY
+	end
+	if hrp.Position.Y - 3.5 < placaBaseY - 0.5 then
+		placaBaseY = footY
+	end
+	placaPart.CFrame = CFrame.new(hrp.Position.X, placaBaseY, hrp.Position.Z)
+end
+
+local keyFrame = Instance.new("Frame")
+keyFrame.Name = "KeySystemFrame"
+keyFrame.Size = UDim2.fromOffset(330, 195)
+keyFrame.Position = UDim2.fromScale(0.5, 0.5)
+keyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+keyFrame.BackgroundColor3 = Color3.fromRGB(10, 16, 30)
+keyFrame.BorderSizePixel = 0
+keyFrame.ZIndex = 20
+keyFrame.Parent = screenGui
+
+local keyCorner = Instance.new("UICorner")
+keyCorner.CornerRadius = UDim.new(0, 14)
+keyCorner.Parent = keyFrame
+
+local keyStroke = Instance.new("UIStroke")
+keyStroke.Color = Color3.fromRGB(45, 130, 255)
+keyStroke.Thickness = 1.5
+keyStroke.Parent = keyFrame
+
+local keyGrad = Instance.new("UIGradient")
+keyGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(8, 12, 22)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 52, 118)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 9, 16))
+})
+keyGrad.Rotation = 135
+keyGrad.Parent = keyFrame
+
+local keyTitle = Instance.new("TextLabel")
+keyTitle.Size = UDim2.new(1, -24, 0, 32)
+keyTitle.Position = UDim2.fromOffset(12, 10)
+keyTitle.BackgroundTransparency = 1
+keyTitle.Text = "ZylorvHub - Key System"
+keyTitle.TextColor3 = Color3.fromRGB(95, 175, 255)
+keyTitle.Font = Enum.Font.GothamBold
+keyTitle.TextSize = 18
+keyTitle.TextXAlignment = Enum.TextXAlignment.Left
+keyTitle.ZIndex = 21
+keyTitle.Parent = keyFrame
+
+local keyInput = Instance.new("TextBox")
+keyInput.Size = UDim2.new(1, -24, 0, 38)
+keyInput.Position = UDim2.fromOffset(12, 52)
+keyInput.BackgroundColor3 = Color3.fromRGB(12, 20, 38)
+keyInput.TextColor3 = Color3.fromRGB(235, 245, 255)
+keyInput.PlaceholderText = "Ingresa la clave aquí..."
+keyInput.PlaceholderColor3 = Color3.fromRGB(120, 145, 185)
+keyInput.Text = ""
+keyInput.ClearTextOnFocus = false
+keyInput.Font = Enum.Font.GothamMedium
+keyInput.TextSize = 13
+keyInput.ZIndex = 21
+keyInput.Parent = keyFrame
+
+local keyInputCorner = Instance.new("UICorner")
+keyInputCorner.CornerRadius = UDim.new(0, 8)
+keyInputCorner.Parent = keyInput
+
+local keyInputStroke = Instance.new("UIStroke")
+keyInputStroke.Color = Color3.fromRGB(45, 110, 210)
+keyInputStroke.Thickness = 1
+keyInputStroke.Parent = keyInput
+
+local getKeyBtn = Instance.new("TextButton")
+getKeyBtn.Size = UDim2.new(0.48, -16, 0, 38)
+getKeyBtn.Position = UDim2.fromOffset(12, 102)
+getKeyBtn.BackgroundColor3 = Color3.fromRGB(22, 68, 145)
+getKeyBtn.TextColor3 = Color3.fromRGB(240, 248, 255)
+getKeyBtn.Text = "Get Key"
+getKeyBtn.Font = Enum.Font.GothamBold
+getKeyBtn.TextSize = 14
+getKeyBtn.ZIndex = 21
+getKeyBtn.Parent = keyFrame
+
+local getKeyCorner = Instance.new("UICorner")
+getKeyCorner.CornerRadius = UDim.new(0, 8)
+getKeyCorner.Parent = getKeyBtn
+
+local submitKeyBtn = Instance.new("TextButton")
+submitKeyBtn.Size = UDim2.new(0.48, -16, 0, 38)
+submitKeyBtn.Position = UDim2.new(0.52, 4, 0, 102)
+submitKeyBtn.BackgroundColor3 = Color3.fromRGB(35, 125, 235)
+submitKeyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+submitKeyBtn.Text = "Verificar"
+submitKeyBtn.Font = Enum.Font.GothamBold
+submitKeyBtn.TextSize = 14
+submitKeyBtn.ZIndex = 21
+submitKeyBtn.Parent = keyFrame
+
+local submitKeyCorner = Instance.new("UICorner")
+submitKeyCorner.CornerRadius = UDim.new(0, 8)
+submitKeyCorner.Parent = submitKeyBtn
+
+local keyStatus = Instance.new("TextLabel")
+keyStatus.Size = UDim2.new(1, -24, 0, 28)
+keyStatus.Position = UDim2.fromOffset(12, 150)
+keyStatus.BackgroundTransparency = 1
+keyStatus.Text = ""
+keyStatus.TextColor3 = Color3.fromRGB(255, 110, 110)
+keyStatus.Font = Enum.Font.GothamMedium
+keyStatus.TextSize = 12
+keyStatus.TextXAlignment = Enum.TextXAlignment.Left
+keyStatus.ZIndex = 21
+keyStatus.Parent = keyFrame
+
+local externalNotice = Instance.new("Frame")
+externalNotice.Name = "ExternalKeyNotice"
+externalNotice.Size = UDim2.fromOffset(270, 86)
+externalNotice.Position = UDim2.new(0.5, 182, 0.5, -43)
+externalNotice.BackgroundColor3 = Color3.fromRGB(10, 18, 34)
+externalNotice.BorderSizePixel = 0
+externalNotice.Visible = false
+externalNotice.ZIndex = 30
+externalNotice.Parent = screenGui
+
+local noticeCorner = Instance.new("UICorner")
+noticeCorner.CornerRadius = UDim.new(0, 10)
+noticeCorner.Parent = externalNotice
+
+local noticeStroke = Instance.new("UIStroke")
+noticeStroke.Color = Color3.fromRGB(60, 160, 255)
+noticeStroke.Thickness = 1.5
+noticeStroke.Parent = externalNotice
+
+local noticeTitle = Instance.new("TextLabel")
+noticeTitle.Size = UDim2.new(1, -16, 0, 26)
+noticeTitle.Position = UDim2.fromOffset(8, 6)
+noticeTitle.BackgroundTransparency = 1
+noticeTitle.Text = "Enlace copiado al portapapeles"
+noticeTitle.TextColor3 = Color3.fromRGB(115, 210, 255)
+noticeTitle.Font = Enum.Font.GothamBold
+noticeTitle.TextSize = 13
+noticeTitle.TextXAlignment = Enum.TextXAlignment.Left
+noticeTitle.ZIndex = 31
+noticeTitle.Parent = externalNotice
+
+local noticeLink = Instance.new("TextLabel")
+noticeLink.Size = UDim2.new(1, -16, 0, 46)
+noticeLink.Position = UDim2.fromOffset(8, 32)
+noticeLink.BackgroundTransparency = 1
+noticeLink.Text = KEY_LINK
+noticeLink.TextColor3 = Color3.fromRGB(225, 238, 255)
+noticeLink.Font = Enum.Font.Gotham
+noticeLink.TextSize = 10
+noticeLink.TextWrapped = true
+noticeLink.TextXAlignment = Enum.TextXAlignment.Left
+noticeLink.TextYAlignment = Enum.TextYAlignment.Top
+noticeLink.ZIndex = 31
+noticeLink.Parent = externalNotice
+
+local floatBtn = Instance.new("ImageButton")
+floatBtn.Name = "FloatingToggle"
+floatBtn.Size = UDim2.fromOffset(52, 52)
+floatBtn.Position = UDim2.new(0.5, -26, 0, 14)
+floatBtn.BackgroundTransparency = 1
+floatBtn.Image = ICON_ASSET
+floatBtn.ScaleType = Enum.ScaleType.Fit
+floatBtn.Visible = false
+floatBtn.ZIndex = 40
+floatBtn.Parent = screenGui
+
+local hubFrame = Instance.new("Frame")
+hubFrame.Name = "ZylorvHubMain"
+hubFrame.Size = hubClosedSize
+hubFrame.Position = UDim2.fromScale(0.5, 0.5)
+hubFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+hubFrame.BackgroundColor3 = Color3.fromRGB(10, 18, 36)
+hubFrame.BorderSizePixel = 0
+hubFrame.ClipsDescendants = true
+hubFrame.Visible = false
+hubFrame.ZIndex = 10
+hubFrame.Parent = screenGui
+
+local hubCorner = Instance.new("UICorner")
+hubCorner.CornerRadius = UDim.new(0, 16)
+hubCorner.Parent = hubFrame
+
+local hubStroke = Instance.new("UIStroke")
+hubStroke.Color = Color3.fromRGB(50, 140, 255)
+hubStroke.Thickness = 1.6
+hubStroke.Parent = hubFrame
+
+local hubGrad = Instance.new("UIGradient")
+hubGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 9, 17)),
+	ColorSequenceKeypoint.new(0.28, Color3.fromRGB(15, 48, 112)),
+	ColorSequenceKeypoint.new(0.62, Color3.fromRGB(8, 14, 28)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 76, 168))
+})
+hubGrad.Rotation = 125
+hubGrad.Parent = hubFrame
+
+local blot1 = Instance.new("Frame")
+blot1.Size = UDim2.fromOffset(180, 140)
+blot1.Position = UDim2.fromOffset(-25, 25)
+blot1.BackgroundColor3 = Color3.fromRGB(24, 92, 205)
+blot1.BackgroundTransparency = 0.72
+blot1.BorderSizePixel = 0
+blot1.ZIndex = 11
+blot1.Parent = hubFrame
+
+local blot1Corner = Instance.new("UICorner")
+blot1Corner.CornerRadius = UDim.new(1, 0)
+blot1Corner.Parent = blot1
+
+local blot2 = Instance.new("Frame")
+blot2.Size = UDim2.fromOffset(210, 160)
+blot2.Position = UDim2.new(1, -150, 1, -90)
+blot2.BackgroundColor3 = Color3.fromRGB(5, 8, 16)
+blot2.BackgroundTransparency = 0.45
+blot2.BorderSizePixel = 0
+blot2.ZIndex = 11
+blot2.Parent = hubFrame
+
+local blot2Corner = Instance.new("UICorner")
+blot2Corner.CornerRadius = UDim.new(1, 0)
+blot2Corner.Parent = blot2
+
+local topBar = Instance.new("Frame")
+topBar.Name = "TopBar"
+topBar.Size = UDim2.new(1, -28, 0, 52)
+topBar.Position = UDim2.fromOffset(14, 12)
+topBar.BackgroundColor3 = Color3.fromRGB(9, 17, 34)
+topBar.BackgroundTransparency = 0.15
+topBar.BorderSizePixel = 0
+topBar.ZIndex = 13
+topBar.Parent = hubFrame
+
+local topBarCorner = Instance.new("UICorner")
+topBarCorner.CornerRadius = UDim.new(0, 12)
+topBarCorner.Parent = topBar
+
+local topBarStroke = Instance.new("UIStroke")
+topBarStroke.Color = Color3.fromRGB(45, 130, 245)
+topBarStroke.Thickness = 1
+topBarStroke.Parent = topBar
+
+local topIcon = Instance.new("ImageLabel")
+topIcon.Size = UDim2.fromOffset(40, 40)
+topIcon.Position = UDim2.fromOffset(6, 6)
+topIcon.BackgroundTransparency = 1
+topIcon.Image = ICON_ASSET
+topIcon.ScaleType = Enum.ScaleType.Fit
+topIcon.ZIndex = 14
+topIcon.Parent = topBar
+
+local topTitle = Instance.new("TextLabel")
+topTitle.Size = UDim2.new(1, -100, 1, 0)
+topTitle.Position = UDim2.fromOffset(54, 0)
+topTitle.BackgroundTransparency = 1
+topTitle.Text = "ZylorvHub"
+topTitle.TextColor3 = Color3.fromRGB(58, 155, 255)
+topTitle.Font = Enum.Font.GothamBlack
+topTitle.TextSize = 20
+topTitle.TextXAlignment = Enum.TextXAlignment.Left
+topTitle.ZIndex = 14
+topTitle.Parent = topBar
+
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(36, 36)
+minBtn.Position = UDim2.new(1, -44, 0.5, -18)
+minBtn.BackgroundColor3 = Color3.fromRGB(20, 46, 92)
+minBtn.TextColor3 = Color3.fromRGB(220, 238, 255)
+minBtn.Text = "-"
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 22
+minBtn.ZIndex = 14
+minBtn.Parent = topBar
+
+local minCorner = Instance.new("UICorner")
+minCorner.CornerRadius = UDim.new(0, 9)
+minCorner.Parent = minBtn
+
+local contentFrame = Instance.new("Frame")
+contentFrame.Name = "FeaturesArea"
+contentFrame.Size = UDim2.new(1, -28, 1, -84)
+contentFrame.Position = UDim2.fromOffset(14, 74)
+contentFrame.BackgroundTransparency = 1
+contentFrame.ZIndex = 13
+contentFrame.Parent = hubFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 10)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = contentFrame
+local function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, 0, 0, 42)
+	row.LayoutOrder = orderIndex
+	row.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
+	row.BackgroundTransparency = 0.25
+	row.BorderSizePixel = 0
+	row.ZIndex = 14
+	row.Parent = contentFrame
+
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 10)
+	rowCorner.Parent = row
+
+	local rowStroke = Instance.new("UIStroke")
+	rowStroke.Color = Color3.fromRGB(36, 98, 196)
+	rowStroke.Thickness = 1
+	rowStroke.Parent = row
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -90, 1, 0)
+	lbl.Position = UDim2.fromOffset(14, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(230, 242, 255)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 14
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 15
+	lbl.Parent = row
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.fromOffset(56, 28)
+	track.Position = UDim2.new(1, -68, 0.5, -14)
+	track.BackgroundColor3 = Color3.fromRGB(42, 52, 74)
+	track.Text = ""
+	track.AutoButtonColor = false
+	track.ZIndex = 15
+	track.Parent = row
+
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(1, 0)
+	trackCorner.Parent = track
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(22, 22)
+	knob.Position = UDim2.fromOffset(3, 3)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 16
+	knob.Parent = track
+
+	local knobCorner = Instance.new("UICorner")
+	knobCorner.CornerRadius = UDim.new(1, 0)
+	knobCorner.Parent = knob
+
+	local function refreshVisual(active)
+		local targetPos = active and UDim2.fromOffset(31, 3) or UDim2.fromOffset(3, 3)
+		local targetColor = active and Color3.fromRGB(32, 136, 255) or Color3.fromRGB(42, 52, 74)
+		TweenService:Create(knob, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = targetPos
+		}):Play()
+		TweenService:Create(track, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = targetColor
+		}):Play()
+	end
+
+	track.MouseButton1Click:Connect(function()
+		states[stateKey] = not states[stateKey]
+		refreshVisual(states[stateKey])
+		if onToggle then
+			onToggle(states[stateKey])
+		end
+	end)
+end
+
+createSwitchRow("SPIN (360)", 1, "spin", function(active)
+	if not active then
+		clearSpinForces()
+	end
+end)
+
+createSwitchRow("FLOAT", 2, "float", function(active)
+	if not active then
+		clearFloatForces()
+	else
+		local _, _, hrp = getCharacterParts()
+		if hrp then
+			floatTargetY = hrp.Position.Y + 4
+			floatInitialized = true
+		end
+	end
+end)
+
+createSwitchRow("INFINITE JUMP", 3, "infJump", nil)
+
+createSwitchRow("PLACA", 4, "placa", function(active)
+	if not active then
+		clearPlacaPart()
+	else
+		local _, _, hrp = getCharacterParts()
+		if hrp then
+			placaBaseY = hrp.Position.Y - 3.5
+			ensurePlacaPart(hrp)
+		end
+	end
+end)
+
+local function setHubOpen(open)
+	if isAnimatingHub then
+		return
+	end
+	isAnimatingHub = true
+	hubOpen = open
+	if open then
+		floatBtn.Visible = false
+		hubFrame.Size = UDim2.fromOffset(hubFullSize.X.Offset, 0)
+		hubFrame.Visible = true
+		local tween = TweenService:Create(hubFrame, TweenInfo.new(0.75, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+			Size = hubFullSize
+		})
+		tween:Play()
+		tween.Completed:Connect(function()
+			isAnimatingHub = false
+		end)
+	else
+		local tween = TweenService:Create(hubFrame, TweenInfo.new(0.7, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+			Size = hubClosedSize
+		})
+		tween:Play()
+		tween.Completed:Connect(function()
+			hubFrame.Visible = false
+			floatBtn.Visible = true
+			isAnimatingHub = false
+		end)
+	end
+end
+
+getKeyBtn.MouseButton1Click:Connect(function()
+	copyToClipboard(KEY_LINK)
+	externalNotice.Visible = true
+	keyStatus.TextColor3 = Color3.fromRGB(115, 215, 255)
+	keyStatus.Text = "Enlace copiado. Revisa el aviso a la derecha."
+end)
+
+submitKeyBtn.MouseButton1Click:Connect(function()
+	local entered = string.gsub(keyInput.Text, "^%s*(.-)%s*$", "%1")
+	if entered == VALID_KEY then
+		externalNotice:Destroy()
+		keyFrame:Destroy()
+		floatBtn.Visible = true
+		setHubOpen(true)
+	else
+		keyStatus.TextColor3 = Color3.fromRGB(255, 105, 105)
+		keyStatus.Text = "Clave incorrecta."
+	end
+end)
+
+minBtn.MouseButton1Click:Connect(function()
+	if hubOpen then
+		setHubOpen(false)
+	end
+end)
+
+local draggingFloat = false
+local dragStartInputPos = nil
+local dragStartBtnPos = nil
+local dragGoalPos = nil
+local dragMoved = false
+
+floatBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingFloat = true
+		dragMoved = false
+		dragStartInputPos = input.Position
+		dragStartBtnPos = floatBtn.Position
+		dragGoalPos = floatBtn.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if not draggingFloat then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		local delta = input.Position - dragStartInputPos
+		if delta.Magnitude > 6 then
+			dragMoved = true
+		end
+		local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+		local newX = math.clamp(dragStartBtnPos.X.Offset + delta.X, 4, math.max(4, viewport.X - floatBtn.AbsoluteSize.X - 4))
+		local newY = math.clamp(dragStartBtnPos.Y.Offset + delta.Y, 4, math.max(4, viewport.Y - floatBtn.AbsoluteSize.Y - 4))
+		dragGoalPos = UDim2.fromOffset(newX, newY)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if draggingFloat then
+			draggingFloat = false
+			if not dragMoved and not hubOpen then
+				setHubOpen(true)
+			end
+		end
+	end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+	if not states.infJump then
+		return
+	end
+	local _, hum, hrp = getCharacterParts()
+	if hum and hrp then
+		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, math.max(hrp.AssemblyLinearVelocity.Y, 50), hrp.AssemblyLinearVelocity.Z)
+	end
+end)
+
+localPlayer.CharacterAdded:Connect(function()
+	clearSpinForces()
+	clearFloatForces()
+	clearPlacaPart()
+end)
+
+RunService.RenderStepped:Connect(function(dt)
+	if dragGoalPos and floatBtn.Visible then
+		local alpha = math.clamp(dt * 4.5, 0, 1)
+		local cur = floatBtn.Position
+		local nextX = cur.X.Offset + (dragGoalPos.X.Offset - cur.X.Offset) * alpha
+		local nextY = cur.Y.Offset + (dragGoalPos.Y.Offset - cur.Y.Offset) * alpha
+		floatBtn.Position = UDim2.fromOffset(nextX, nextY)
+	end
+
+	local _, hum, hrp = getCharacterParts()
+	if not hum or not hrp then
+		return
+	end
+
+	if states.spin then
+		local usedModern = false
+		local ok = pcall(function()
+			if not spinAttachment or not spinAttachment.Parent then
+				spinAttachment = Instance.new("Attachment")
+				spinAttachment.Name = "ZylorvSpinAtt"
+				spinAttachment.Parent = hrp
+			end
+			if not spinAngular or not spinAngular.Parent then
+				spinAngular = Instance.new("AngularVelocity")
+				spinAngular.Name = "ZylorvSpinAV"
+				spinAngular.Attachment0 = spinAttachment
+				spinAngular.MaxTorque = 1e6
+				spinAngular.RelativeTo = Enum.ActuatorRelativeTo.World
+				spinAngular.AngularVelocity = Vector3.new(0, 10, 0)
+				spinAngular.Parent = hrp
+			else
+				spinAngular.AngularVelocity = Vector3.new(0, 10, 0)
+			end
+			usedModern = true
+		end)
+		if not usedModern or not ok then
+			if not spinBodyAngular or not spinBodyAngular.Parent then
+				spinBodyAngular = Instance.new("BodyAngularVelocity")
+				spinBodyAngular.Name = "ZylorvSpinBAV"
+				spinBodyAngular.MaxTorque = Vector3.new(0, 1e6, 0)
+				spinBodyAngular.AngularVelocity = Vector3.new(0, 10, 0)
+				spinBodyAngular.Parent = hrp
+			end
+		end
+	else
+		clearSpinForces()
+	end
+
+	if states.float then
+		if not floatInitialized or floatTargetY == nil then
+			floatTargetY = hrp.Position.Y + 4
+			floatInitialized = true
+		end
+		local moveDir = hum.MoveDirection
+		local horizVel = moveDir * hum.WalkSpeed
+		local verticalError = floatTargetY - hrp.Position.Y
+		local vertVel = math.clamp(verticalError * 8, -28, 28)
+		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+			floatTargetY = floatTargetY + (22 * dt)
+			vertVel = 22
+		elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+			floatTargetY = floatTargetY - (22 * dt)
+			vertVel = -22
+		end
+		if not floatBodyVel or not floatBodyVel.Parent then
+			floatBodyVel = Instance.new("BodyVelocity")
+			floatBodyVel.Name = "ZylorvFloatBV"
+			floatBodyVel.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+			floatBodyVel.Parent = hrp
+		end
+		floatBodyVel.Velocity = Vector3.new(horizVel.X, vertVel, horizVel.Z)
+	else
+		clearFloatForces()
+	end
+
+	if states.placa then
+		ensurePlacaPart(hrp)
+	else
+		clearPlacaPart()
+	end
+end)
