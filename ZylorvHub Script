@@ -4,11 +4,13 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 
-local VALID_KEY = "ZylorvHub_KEY-9F4A-2C8E-71B0-DELTA"
+local VALID_KEY = "ZylorvHub_KEY-4D7E-8A1C-35F9-DELTA
+"
 local KEY_LINK = "https://larwe.netlify.app/c4hl9wd/GenerateKey/21/12/26.com"
 local ICON_ASSET = "rbxthumb://type=Asset&id=134857537081311&w=420&h=420"
 
 local localPlayer = Players.LocalPlayer
+local camera = workspace.CurrentCamera
 
 local function getSafeGuiParent()
 	local ok, result = pcall(function()
@@ -55,30 +57,27 @@ screenGui.IgnoreGuiInset = true
 screenGui.Parent = guiParent
 
 local states = {
-	spin = false,
-	float = false,
-	infJump = false,
-	placa = false
+	aimbot = false,
+	espRoles = false,
+	espGun = false,
+	noclip = false,
+	xray = false
 }
 
 local hubOpen = false
 local isAnimatingHub = false
-local hubFullSize = UDim2.fromOffset(390, 295)
-local hubClosedSize = UDim2.fromOffset(390, 0)
+local hubFullSize = UDim2.fromOffset(410, 440)
+local hubClosedSize = UDim2.fromOffset(410, 0)
 
-local spinAngular = nil
-local spinAttachment = nil
-local spinBodyAngular = nil
+local noclipSavedParts = {}
+local xraySavedParts = {}
+local espRoleGuis = {}
+local gunEspGui = nil
+local gunEspPart = nil
 
-local floatBodyVel = nil
-local floatTargetY = nil
-local floatInitialized = false
-
-local placaPart = nil
-local placaBaseY = nil
-
-local function getCharacterParts()
-	local char = localPlayer.Character
+local function getCharacterParts(plr)
+	local p = plr or localPlayer
+	local char = p.Character
 	if not char then
 		return nil, nil, nil
 	end
@@ -90,59 +89,315 @@ local function getCharacterParts()
 	return char, hum, hrp
 end
 
-local function clearSpinForces()
-	if spinAngular then
-		spinAngular:Destroy()
-		spinAngular = nil
+local function hasSheriffGun()
+	local char = localPlayer.Character
+	local backpack = localPlayer:FindFirstChildOfClass("Backpack")
+	local function checkContainer(container)
+		if not container then
+			return false
+		end
+		for _, item in ipairs(container:GetChildren()) do
+			if item:IsA("Tool") then
+				local n = string.lower(item.Name)
+				if string.find(n, "gun", 1, true) or string.find(n, "revolver", 1, true) or string.find(n, "sheriff", 1, true) then
+					return true
+				end
+			end
+		end
+		return false
 	end
-	if spinAttachment then
-		spinAttachment:Destroy()
-		spinAttachment = nil
+	return checkContainer(char) or checkContainer(backpack)
+end
+
+local function getPlayerRole(plr)
+	local char = plr.Character
+	local backpack = plr:FindFirstChildOfClass("Backpack")
+	local function scan(container)
+		if not container then
+			return nil
+		end
+		for _, item in ipairs(container:GetChildren()) do
+			if item:IsA("Tool") then
+				local n = string.lower(item.Name)
+				if string.find(n, "knife", 1, true) or string.find(n, "murder", 1, true) then
+					return "Murderer", Color3.fromRGB(255, 55, 55)
+				end
+				if string.find(n, "gun", 1, true) or string.find(n, "revolver", 1, true) then
+					return "Sheriff", Color3.fromRGB(55, 145, 255)
+				end
+			end
+		end
+		return nil
 	end
-	if spinBodyAngular then
-		spinBodyAngular:Destroy()
-		spinBodyAngular = nil
+	local r1, c1 = scan(char)
+	if r1 then
+		return r1, c1
+	end
+	local r2, c2 = scan(backpack)
+	if r2 then
+		return r2, c2
+	end
+	return "Innocent", Color3.fromRGB(70, 235, 120)
+end
+
+local function findMurdererChest()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer then
+			local role = getPlayerRole(plr)
+			if role == "Murderer" then
+				local char = plr.Character
+				if char then
+					local hum = char:FindFirstChildOfClass("Humanoid")
+					if not hum or hum.Health > 0 then
+						local target = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
+						if target then
+							return target
+						end
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function findDroppedGun()
+	local direct = workspace:FindFirstChild("GunDrop", true)
+	if direct then
+		if direct:IsA("BasePart") then
+			return direct
+		end
+		local p = direct:FindFirstChildWhichIsA("BasePart", true)
+		if p then
+			return p
+		end
+	end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			local n = string.lower(obj.Name)
+			if n == "gundrop" or string.find(n, "gun", 1, true) then
+				if not obj:FindFirstAncestorOfClass("Tool") and not obj:FindFirstAncestorOfClass("Model") or (obj.Parent and obj.Parent.Name == "GunDrop") then
+					if obj.Position.Magnitude > 1 then
+						return obj
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function clearRoleEsp()
+	for plr, gui in pairs(espRoleGuis) do
+		if gui and gui.Parent then
+			gui:Destroy()
+		end
+		espRoleGuis[plr] = nil
 	end
 end
 
-local function clearFloatForces()
-	if floatBodyVel then
-		floatBodyVel:Destroy()
-		floatBodyVel = nil
+local function updateRoleEsp()
+	if not states.espRoles then
+		clearRoleEsp()
+		return
 	end
-	floatTargetY = nil
-	floatInitialized = false
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer then
+			local char, hum, hrp = getCharacterParts(plr)
+			if char and hum and hrp and hum.Health > 0 then
+				local role, color = getPlayerRole(plr)
+				local gui = espRoleGuis[plr]
+				if not gui or not gui.Parent then
+					gui = Instance.new("BillboardGui")
+					gui.Name = "ZylorvRoleESP"
+					gui.Size = UDim2.fromOffset(120, 34)
+					gui.StudsOffset = Vector3.new(0, 3.2, 0)
+					gui.AlwaysOnTop = true
+					gui.Adornee = hrp
+					gui.Parent = screenGui
+
+					local lbl = Instance.new("TextLabel")
+					lbl.Name = "RoleLabel"
+					lbl.Size = UDim2.fromScale(1, 1)
+					lbl.BackgroundTransparency = 0.35
+					lbl.BackgroundColor3 = Color3.fromRGB(10, 15, 28)
+					lbl.Font = Enum.Font.GothamBold
+					lbl.TextSize = 13
+					lbl.Parent = gui
+
+					local corner = Instance.new("UICorner")
+					corner.CornerRadius = UDim.new(0, 6)
+					corner.Parent = lbl
+
+					espRoleGuis[plr] = gui
+				else
+					gui.Adornee = hrp
+				end
+				local lbl = gui:FindFirstChild("RoleLabel")
+				if lbl then
+					lbl.Text = plr.Name .. " [" .. role .. "]"
+					lbl.TextColor3 = color
+				end
+			elseif espRoleGuis[plr] then
+				espRoleGuis[plr]:Destroy()
+				espRoleGuis[plr] = nil
+			end
+		end
+	end
+	for plr, gui in pairs(espRoleGuis) do
+		if not Players:FindFirstChild(plr.Name) then
+			if gui and gui.Parent then
+				gui:Destroy()
+			end
+			espRoleGuis[plr] = nil
+		end
+	end
 end
 
-local function clearPlacaPart()
-	if placaPart then
-		placaPart:Destroy()
-		placaPart = nil
+local function clearGunEsp()
+	if gunEspGui and gunEspGui.Parent then
+		gunEspGui:Destroy()
 	end
-	placaBaseY = nil
+	gunEspGui = nil
+	gunEspPart = nil
 end
 
-local function ensurePlacaPart(hrp)
-	if not placaPart or not placaPart.Parent then
-		local part = Instance.new("Part")
-		part.Name = "ZylorvPlaca"
-		part.Size = Vector3.new(10, 1, 10)
-		part.Anchored = true
-		part.CanCollide = true
-		part.Transparency = 1
-		part.Material = Enum.Material.SmoothPlastic
-		part.CastShadow = false
-		part.Parent = workspace
-		placaPart = part
+local function updateGunEsp()
+	if not states.espGun then
+		clearGunEsp()
+		return
 	end
-	local footY = hrp.Position.Y - 3.5
-	if placaBaseY == nil then
-		placaBaseY = footY
+	local gunPart = findDroppedGun()
+	if not gunPart then
+		clearGunEsp()
+		return
 	end
-	if hrp.Position.Y - 3.5 < placaBaseY - 0.5 then
-		placaBaseY = footY
+	if not gunEspGui or not gunEspGui.Parent or gunEspPart ~= gunPart then
+		clearGunEsp()
+		gunEspPart = gunPart
+		gunEspGui = Instance.new("BillboardGui")
+		gunEspGui.Name = "ZylorvGunESP"
+		gunEspGui.Size = UDim2.fromOffset(110, 30)
+		gunEspGui.StudsOffset = Vector3.new(0, 1.5, 0)
+		gunEspGui.AlwaysOnTop = true
+		gunEspGui.Adornee = gunPart
+		gunEspGui.Parent = screenGui
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundColor3 = Color3.fromRGB(15, 35, 80)
+		lbl.BackgroundTransparency = 0.25
+		lbl.TextColor3 = Color3.fromRGB(115, 220, 255)
+		lbl.Text = "GUN"
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextSize = 14
+		lbl.Parent = gunEspGui
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 6)
+		corner.Parent = lbl
 	end
-	placaPart.CFrame = CFrame.new(hrp.Position.X, placaBaseY, hrp.Position.Z)
+end
+
+local function setNoclip(enabled)
+	local char = localPlayer.Character
+	if not char then
+		return
+	end
+	if enabled then
+		noclipSavedParts = {}
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				noclipSavedParts[part] = part.CanCollide
+				part.CanCollide = false
+			end
+		end
+	else
+		for part, prev in pairs(noclipSavedParts) do
+			if part and part.Parent then
+				part.CanCollide = prev
+			end
+		end
+		noclipSavedParts = {}
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+				part.CanCollide = true
+			end
+		end
+	end
+end
+
+local function setXray(enabled)
+	if enabled then
+		xraySavedParts = {}
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and not obj:IsDescendantOf(localPlayer.Character or workspace) then
+				if obj.LocalTransparencyModifier < 0.7 then
+					xraySavedParts[obj] = obj.Transparency
+					obj.Transparency = math.max(obj.Transparency, 0.72)
+				end
+			end
+		end
+	else
+		for part, prev in pairs(xraySavedParts) do
+			if part and part.Parent then
+				part.Transparency = prev
+			end
+		end
+		xraySavedParts = {}
+	end
+end
+
+local function setVisualCurrency(kind, valueStr)
+	local cleaned = string.gsub(tostring(valueStr), "%s+", "")
+	if cleaned == "" then
+		cleaned = "0"
+	end
+	local targetWords = kind == "coins" and {"coin", "coins", "moneda", "monedas"} or {"diamond", "diamonds", "diamante", "diamantes", "gem", "gems"}
+	local function scanGui(root)
+		for _, obj in ipairs(root:GetDescendants()) do
+			if obj:IsA("TextLabel") then
+				local txt = string.gsub(obj.Text, "%s+", "")
+				if tonumber(txt) ~= nil or txt == "0" then
+					local parent = obj.Parent
+					local matched = false
+					if parent then
+						for _, child in ipairs(parent:GetChildren()) do
+							if child:IsA("ImageLabel") or child:IsA("ImageButton") then
+								local n = string.lower(child.Name)
+								for _, w in ipairs(targetWords) do
+									if string.find(n, w, 1, true) then
+										matched = true
+										break
+									end
+								end
+							end
+							if matched then
+								break
+							end
+						end
+						local pn = string.lower(parent.Name)
+						for _, w in ipairs(targetWords) do
+							if string.find(pn, w, 1, true) then
+								matched = true
+								break
+							end
+						end
+					end
+					if matched then
+						obj.Text = cleaned
+					end
+				end
+			end
+		end
+	end
+	local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		scanGui(pg)
+	end
+	pcall(function()
+		scanGui(CoreGui)
+	end)
 end
 
 local keyFrame = Instance.new("Frame")
@@ -338,7 +593,7 @@ hubGrad.Rotation = 125
 hubGrad.Parent = hubFrame
 
 local blot1 = Instance.new("Frame")
-blot1.Size = UDim2.fromOffset(180, 140)
+blot1.Size = UDim2.fromOffset(190, 150)
 blot1.Position = UDim2.fromOffset(-25, 25)
 blot1.BackgroundColor3 = Color3.fromRGB(24, 92, 205)
 blot1.BackgroundTransparency = 0.72
@@ -351,8 +606,8 @@ blot1Corner.CornerRadius = UDim.new(1, 0)
 blot1Corner.Parent = blot1
 
 local blot2 = Instance.new("Frame")
-blot2.Size = UDim2.fromOffset(210, 160)
-blot2.Position = UDim2.new(1, -150, 1, -90)
+blot2.Size = UDim2.fromOffset(220, 170)
+blot2.Position = UDim2.new(1, -160, 1, -100)
 blot2.BackgroundColor3 = Color3.fromRGB(5, 8, 16)
 blot2.BackgroundTransparency = 0.45
 blot2.BorderSizePixel = 0
@@ -418,27 +673,28 @@ local minCorner = Instance.new("UICorner")
 minCorner.CornerRadius = UDim.new(0, 9)
 minCorner.Parent = minBtn
 
-local contentFrame = Instance.new("Frame")
-contentFrame.Name = "FeaturesArea"
-contentFrame.Size = UDim2.new(1, -28, 1, -84)
-contentFrame.Position = UDim2.fromOffset(14, 74)
-contentFrame.BackgroundTransparency = 1
-contentFrame.ZIndex = 13
-contentFrame.Parent = hubFrame
+local contentScroll = Instance.new("ScrollingFrame")
+contentScroll.Name = "FeaturesArea"
+contentScroll.Size = UDim2.new(1, -28, 1, -80)
+contentScroll.Position = UDim2.fromOffset(14, 72)
+contentScroll.BackgroundTransparency = 1
+contentScroll.ScrollBarThickness = 4
+contentScroll.CanvasSize = UDim2.fromOffset(0, 0)
+contentScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+contentScroll.ZIndex = 13
+contentScroll.Parent = hubFrame
 
 local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 10)
-listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Parent = contentFrame
-local function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
+listLayout.Padding = UDim.new(0, 8)
+listLayout.SortOrder = Enum.SortOrlocal function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 42)
+	row.Size = UDim2.new(1, -6, 0, 40)
 	row.LayoutOrder = orderIndex
 	row.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
 	row.BackgroundTransparency = 0.25
 	row.BorderSizePixel = 0
 	row.ZIndex = 14
-	row.Parent = contentFrame
+	row.Parent = contentScroll
 
 	local rowCorner = Instance.new("UICorner")
 	rowCorner.CornerRadius = UDim.new(0, 10)
@@ -456,7 +712,7 @@ local function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
 	lbl.Text = labelText
 	lbl.TextColor3 = Color3.fromRGB(230, 242, 255)
 	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 14
+	lbl.TextSize = 13
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.ZIndex = 15
 	lbl.Parent = row
@@ -506,37 +762,117 @@ local function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
 	end)
 end
 
-createSwitchRow("SPIN (360)", 1, "spin", function(active)
-	if not active then
-		clearSpinForces()
-	end
-end)
+local function createActionRow(labelText, orderIndex, onClick)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -6, 0, 40)
+	btn.LayoutOrder = orderIndex
+	btn.BackgroundColor3 = Color3.fromRGB(18, 56, 128)
+	btn.TextColor3 = Color3.fromRGB(235, 246, 255)
+	btn.Text = labelText
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	btn.ZIndex = 14
+	btn.Parent = contentScroll
 
-createSwitchRow("FLOAT", 2, "float", function(active)
-	if not active then
-		clearFloatForces()
-	else
-		local _, _, hrp = getCharacterParts()
-		if hrp then
-			floatTargetY = hrp.Position.Y + 4
-			floatInitialized = true
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = btn
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(55, 135, 245)
+	stroke.Thickness = 1
+	stroke.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		if onClick then
+			onClick()
 		end
-	end
-end)
+	end)
+end
 
-createSwitchRow("INFINITE JUMP", 3, "infJump", nil)
+local function createCurrencyRow(placeholderText, buttonText, orderIndex, kind)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -6, 0, 42)
+	row.LayoutOrder = orderIndex
+	row.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
+	row.BackgroundTransparency = 0.25
+	row.BorderSizePixel = 0
+	row.ZIndex = 14
+	row.Parent = contentScroll
 
-createSwitchRow("PLACA", 4, "placa", function(active)
+	local rowCorner = Instance.new("UICorner")
+	rowCorner.CornerRadius = UDim.new(0, 10)
+	rowCorner.Parent = row
+
+	local rowStroke = Instance.new("UIStroke")
+	rowStroke.Color = Color3.fromRGB(36, 98, 196)
+	rowStroke.Thickness = 1
+	rowStroke.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0.56, -12, 0, 30)
+	box.Position = UDim2.fromOffset(8, 6)
+	box.BackgroundColor3 = Color3.fromRGB(8, 16, 32)
+	box.TextColor3 = Color3.fromRGB(240, 248, 255)
+	box.PlaceholderText = placeholderText
+	box.PlaceholderColor3 = Color3.fromRGB(125, 150, 185)
+	box.Text = ""
+	box.ClearTextOnFocus = false
+	box.Font = Enum.Font.GothamMedium
+	box.TextSize = 12
+	box.ZIndex = 15
+	box.Parent = row
+
+	local boxCorner = Instance.new("UICorner")
+	boxCorner.CornerRadius = UDim.new(0, 7)
+	boxCorner.Parent = box
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0.42, -8, 0, 30)
+	btn.Position = UDim2.new(0.58, 0, 0, 6)
+	btn.BackgroundColor3 = Color3.fromRGB(30, 118, 225)
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Text = buttonText
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.ZIndex = 15
+	btn.Parent = row
+
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 7)
+	btnCorner.Parent = btn
+
+	btn.MouseButton1Click:Connect(function()
+		setVisualCurrency(kind, box.Text)
+	end)
+end
+
+createSwitchRow("AIMBOT (MURDER - SHERIFF GUN)", 1, "aimbot", nil)
+createSwitchRow("ESP ROLES", 2, "espRoles", function(active)
 	if not active then
-		clearPlacaPart()
-	else
-		local _, _, hrp = getCharacterParts()
-		if hrp then
-			placaBaseY = hrp.Position.Y - 3.5
-			ensurePlacaPart(hrp)
-		end
+		clearRoleEsp()
 	end
 end)
+createSwitchRow("ESP GUN", 3, "espGun", function(active)
+	if not active then
+		clearGunEsp()
+	end
+end)
+createSwitchRow("NOCLIP", 4, "noclip", function(active)
+	setNoclip(active)
+end)
+createSwitchRow("X-RAY", 5, "xray", function(active)
+	setXray(active)
+end)
+createActionRow("TP GUN", 6, function()
+	local gunPart = findDroppedGun()
+	local _, _, hrp = getCharacterParts()
+	if gunPart and hrp then
+		hrp.CFrame = gunPart.CFrame + Vector3.new(0, 3, 0)
+	end
+end)
+createCurrencyRow("Número monedas...", "SET COINS", 7, "coins")
+createCurrencyRow("Número diamantes...", "SET DIAMOND", 8, "diamonds")
 
 local function setHubOpen(open)
 	if isAnimatingHub then
@@ -619,9 +955,9 @@ UserInputService.InputChanged:Connect(function(input)
 		if delta.Magnitude > 6 then
 			dragMoved = true
 		end
-		local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-		local newX = math.clamp(dragStartBtnPos.X.Offset + delta.X, 4, math.max(4, viewport.X - floatBtn.AbsoluteSize.X - 4))
-		local newY = math.clamp(dragStartBtnPos.Y.Offset + delta.Y, 4, math.max(4, viewport.Y - floatBtn.AbsoluteSize.Y - 4))
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+		local newX = math.clamp(dragStartBtnPos.X.Offset + delta.X, 4, math.max(4, vp.X - floatBtn.AbsoluteSize.X - 4))
+		local newY = math.clamp(dragStartBtnPos.Y.Offset + delta.Y, 4, math.max(4, vp.Y - floatBtn.AbsoluteSize.Y - 4))
 		dragGoalPos = UDim2.fromOffset(newX, newY)
 	end
 end)
@@ -637,24 +973,16 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
-UserInputService.JumpRequest:Connect(function()
-	if not states.infJump then
-		return
-	end
-	local _, hum, hrp = getCharacterParts()
-	if hum and hrp then
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-		hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, math.max(hrp.AssemblyLinearVelocity.Y, 50), hrp.AssemblyLinearVelocity.Z)
-	end
-end)
-
 localPlayer.CharacterAdded:Connect(function()
-	clearSpinForces()
-	clearFloatForces()
-	clearPlacaPart()
+	noclipSavedParts = {}
+	xraySavedParts = {}
+	clearRoleEsp()
+	clearGunEsp()
 end)
 
 RunService.RenderStepped:Connect(function(dt)
+	camera = workspace.CurrentCamera
+
 	if dragGoalPos and floatBtn.Visible then
 		local alpha = math.clamp(dt * 4.5, 0, 1)
 		local cur = floatBtn.Position
@@ -663,75 +991,18 @@ RunService.RenderStepped:Connect(function(dt)
 		floatBtn.Position = UDim2.fromOffset(nextX, nextY)
 	end
 
-	local _, hum, hrp = getCharacterParts()
-	if not hum or not hrp then
-		return
+	if states.noclip then
+		setNoclip(true)
 	end
 
-	if states.spin then
-		local usedModern = false
-		local ok = pcall(function()
-			if not spinAttachment or not spinAttachment.Parent then
-				spinAttachment = Instance.new("Attachment")
-				spinAttachment.Name = "ZylorvSpinAtt"
-				spinAttachment.Parent = hrp
-			end
-			if not spinAngular or not spinAngular.Parent then
-				spinAngular = Instance.new("AngularVelocity")
-				spinAngular.Name = "ZylorvSpinAV"
-				spinAngular.Attachment0 = spinAttachment
-				spinAngular.MaxTorque = 1e6
-				spinAngular.RelativeTo = Enum.ActuatorRelativeTo.World
-				spinAngular.AngularVelocity = Vector3.new(0, 10, 0)
-				spinAngular.Parent = hrp
-			else
-				spinAngular.AngularVelocity = Vector3.new(0, 10, 0)
-			end
-			usedModern = true
-		end)
-		if not usedModern or not ok then
-			if not spinBodyAngular or not spinBodyAngular.Parent then
-				spinBodyAngular = Instance.new("BodyAngularVelocity")
-				spinBodyAngular.Name = "ZylorvSpinBAV"
-				spinBodyAngular.MaxTorque = Vector3.new(0, 1e6, 0)
-				spinBodyAngular.AngularVelocity = Vector3.new(0, 10, 0)
-				spinBodyAngular.Parent = hrp
-			end
-		end
-	else
-		clearSpinForces()
-	end
+	updateRoleEsp()
+	updateGunEsp()
 
-	if states.float then
-		if not floatInitialized or floatTargetY == nil then
-			floatTargetY = hrp.Position.Y + 4
-			floatInitialized = true
+	if states.aimbot and hasSheriffGun() and camera then
+		local murderTarget = findMurdererChest()
+		if murderTarget then
+			local chestPos = murderTarget.Position + Vector3.new(0, 0.35, 0)
+			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, chestPos)
 		end
-		local moveDir = hum.MoveDirection
-		local horizVel = moveDir * hum.WalkSpeed
-		local verticalError = floatTargetY - hrp.Position.Y
-		local vertVel = math.clamp(verticalError * 8, -28, 28)
-		if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-			floatTargetY = floatTargetY + (22 * dt)
-			vertVel = 22
-		elseif UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
-			floatTargetY = floatTargetY - (22 * dt)
-			vertVel = -22
-		end
-		if not floatBodyVel or not floatBodyVel.Parent then
-			floatBodyVel = Instance.new("BodyVelocity")
-			floatBodyVel.Name = "ZylorvFloatBV"
-			floatBodyVel.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-			floatBodyVel.Parent = hrp
-		end
-		floatBodyVel.Velocity = Vector3.new(horizVel.X, vertVel, horizVel.Z)
-	else
-		clearFloatForces()
-	end
-
-	if states.placa then
-		ensurePlacaPart(hrp)
-	else
-		clearPlacaPart()
 	end
 end)
