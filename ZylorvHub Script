@@ -2,1007 +2,862 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
-local CoreGui = game:GetService("CoreGui")
+local Workspace = game:GetService("Workspace")
 
-local VALID_KEY = "ZylorvHub_KEY-4D7E-8A1C-35F9-DELTA
-"
-local KEY_LINK = "https://larwe.netlify.app/c4hl9wd/GenerateKey/21/12/26.com"
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local VALID_KEY = "ZylorvHub_KEY-4D7E-8A1C-35F9-DELTA"
+local KEY_URL = "https://larwe.netlify.app/c4hl9wd/GenerateKey/21/12/26.com"
 local ICON_ASSET = "rbxthumb://type=Asset&id=134857537081311&w=420&h=420"
 
-local localPlayer = Players.LocalPlayer
-local camera = workspace.CurrentCamera
-
-local function getSafeGuiParent()
-	local ok, result = pcall(function()
-		local test = Instance.new("Folder")
-		test.Name = "ZylorvProbe"
-		test.Parent = CoreGui
-		test:Destroy()
-		return CoreGui
+local function getGuiParent()
+	local ok, core = pcall(function()
+		return game:GetService("CoreGui")
 	end)
-	if ok and result then
-		return CoreGui
+	if ok and core then
+		local testOk = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = core
+			f:Destroy()
+		end)
+		if testOk then
+			return core
+		end
 	end
-	local playerGui = localPlayer:FindFirstChildOfClass("PlayerGui") or localPlayer:WaitForChild("PlayerGui", 10)
-	return playerGui
+	return LocalPlayer:WaitForChild("PlayerGui")
 end
 
 local function copyToClipboard(text)
-	local fn = (typeof(setclipboard) == "function" and setclipboard)
-		or (typeof(toclipboard) == "function" and toclipboard)
-		or (typeof(set_clipboard) == "function" and set_clipboard)
-		or (syn and typeof(syn.write_clipboard) == "function" and syn.write_clipboard)
-	if fn then
-		pcall(fn, text)
-		return true
+	local funcs = {
+		setclipboard,
+		toclipboard,
+		set_clipboard,
+		Clipboard and Clipboard.set,
+		syn and syn.write_clipboard
+	}
+	for _, fn in ipairs(funcs) do
+		if type(fn) == "function" then
+			local ok = pcall(fn, text)
+			if ok then
+				return true
+			end
+		end
 	end
 	return false
 end
 
-local guiParent = getSafeGuiParent()
-if not guiParent then
-	return
+local function normalizeKey(str)
+	if type(str) ~= "string" then
+		return ""
+	end
+	return str:gsub("%s+", "")
 end
-
-local existing = guiParent:FindFirstChild("ZylorvHub_GUI")
-if existing then
-	existing:Destroy()
-end
-
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "ZylorvHub_GUI"
-screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.IgnoreGuiInset = true
-screenGui.Parent = guiParent
-
-local states = {
-	aimbot = false,
-	espRoles = false,
-	espGun = false,
-	noclip = false,
-	xray = false
-}
-
-local hubOpen = false
-local isAnimatingHub = false
-local hubFullSize = UDim2.fromOffset(410, 440)
-local hubClosedSize = UDim2.fromOffset(410, 0)
-
-local noclipSavedParts = {}
-local xraySavedParts = {}
-local espRoleGuis = {}
-local gunEspGui = nil
-local gunEspPart = nil
 
 local function getCharacterParts(plr)
-	local p = plr or localPlayer
-	local char = p.Character
+	local char = plr and plr.Character
 	if not char then
 		return nil, nil, nil
 	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	if not hum or not hrp then
-		return nil, nil, nil
+		return char, hum, nil
 	end
 	return char, hum, hrp
 end
 
-local function hasSheriffGun()
-	local char = localPlayer.Character
-	local backpack = localPlayer:FindFirstChildOfClass("Backpack")
+local function playerHasGun(plr)
+	local char = plr and plr.Character
+	local bp = plr and plr:FindFirstChildOfClass("Backpack")
 	local function checkContainer(container)
 		if not container then
 			return false
 		end
 		for _, item in ipairs(container:GetChildren()) do
 			if item:IsA("Tool") then
-				local n = string.lower(item.Name)
-				if string.find(n, "gun", 1, true) or string.find(n, "revolver", 1, true) or string.find(n, "sheriff", 1, true) then
+				local n = item.Name:lower()
+				if n:find("gun") or n:find("revolver") or n:find("sheriff") then
 					return true
 				end
 			end
 		end
 		return false
 	end
-	return checkContainer(char) or checkContainer(backpack)
+	return checkContainer(char) or checkContainer(bp)
 end
 
 local function getPlayerRole(plr)
-	local char = plr.Character
-	local backpack = plr:FindFirstChildOfClass("Backpack")
-	local function scan(container)
-		if not container then
-			return nil
+	if not plr then
+		return "Innocent"
+	end
+	local function checkToolName(name)
+		local n = name:lower()
+		if n:find("knife") or n:find("murder") then
+			return "Murderer"
 		end
-		for _, item in ipairs(container:GetChildren()) do
-			if item:IsA("Tool") then
-				local n = string.lower(item.Name)
-				if string.find(n, "knife", 1, true) or string.find(n, "murder", 1, true) then
-					return "Murderer", Color3.fromRGB(255, 55, 55)
-				end
-				if string.find(n, "gun", 1, true) or string.find(n, "revolver", 1, true) then
-					return "Sheriff", Color3.fromRGB(55, 145, 255)
-				end
-			end
+		if n:find("gun") or n:find("revolver") or n:find("sheriff") then
+			return "Sheriff"
 		end
 		return nil
 	end
-	local r1, c1 = scan(char)
-	if r1 then
-		return r1, c1
-	end
-	local r2, c2 = scan(backpack)
-	if r2 then
-		return r2, c2
-	end
-	return "Innocent", Color3.fromRGB(70, 235, 120)
-end
-
-local function findMurdererChest()
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= localPlayer then
-			local role = getPlayerRole(plr)
-			if role == "Murderer" then
-				local char = plr.Character
-				if char then
-					local hum = char:FindFirstChildOfClass("Humanoid")
-					if not hum or hum.Health > 0 then
-						local target = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
-						if target then
-							return target
-						end
-					end
+	if plr.Character then
+		for _, item in ipairs(plr.Character:GetChildren()) do
+			if item:IsA("Tool") then
+				local r = checkToolName(item.Name)
+				if r then
+					return r
 				end
 			end
 		end
 	end
-	return nil
+	local bp = plr:FindFirstChildOfClass("Backpack")
+	if bp then
+		for _, item in ipairs(bp:GetChildren()) do
+			if item:IsA("Tool") then
+				local r = checkToolName(item.Name)
+				if r then
+					return r
+				end
+			end
+		end
+	end
+	local ls = plr:FindFirstChild("leaderstats")
+	if ls then
+		for _, v in ipairs(ls:GetChildren()) do
+			local val = tostring(v.Value):lower()
+			if val:find("murd") then
+				return "Murderer"
+			elseif val:find("sher") then
+				return "Sheriff"
+			end
+		end
+	end
+	return "Innocent"
 end
 
 local function findDroppedGun()
-	local direct = workspace:FindFirstChild("GunDrop", true)
-	if direct then
-		if direct:IsA("BasePart") then
-			return direct
-		end
-		local p = direct:FindFirstChildWhichIsA("BasePart", true)
-		if p then
-			return p
-		end
-	end
-	for _, obj in ipairs(workspace:GetDescendants()) do
-		if obj:IsA("BasePart") then
-			local n = string.lower(obj.Name)
-			if n == "gundrop" or string.find(n, "gun", 1, true) then
-				if not obj:FindFirstAncestorOfClass("Tool") and not obj:FindFirstAncestorOfClass("Model") or (obj.Parent and obj.Parent.Name == "GunDrop") then
-					if obj.Position.Magnitude > 1 then
-						return obj
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") or obj:IsA("Model") then
+			local name = obj.Name:lower()
+			if name == "gun drop" or name == "droppedgun" or (name:find("gun") and not obj:FindFirstAncestorOfClass("Model")) then
+				if obj:IsA("BasePart") then
+					return obj
+				elseif obj:IsA("Model") then
+					local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+					if p then
+						return p
 					end
 				end
+			end
+		end
+	end
+	for _, item in ipairs(Workspace:GetChildren()) do
+		if item:IsA("Tool") and item.Name:lower():find("gun") then
+			local handle = item:FindFirstChild("Handle")
+			if handle and handle:IsA("BasePart") then
+				return handle
 			end
 		end
 	end
 	return nil
 end
 
-local function clearRoleEsp()
-	for plr, gui in pairs(espRoleGuis) do
-		if gui and gui.Parent then
-			gui:Destroy()
-		end
-		espRoleGuis[plr] = nil
-	end
-end
+local guiParent = getGuiParent()
 
-local function updateRoleEsp()
-	if not states.espRoles then
-		clearRoleEsp()
-		return
-	end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= localPlayer then
-			local char, hum, hrp = getCharacterParts(plr)
-			if char and hum and hrp and hum.Health > 0 then
-				local role, color = getPlayerRole(plr)
-				local gui = espRoleGuis[plr]
-				if not gui or not gui.Parent then
-					gui = Instance.new("BillboardGui")
-					gui.Name = "ZylorvRoleESP"
-					gui.Size = UDim2.fromOffset(120, 34)
-					gui.StudsOffset = Vector3.new(0, 3.2, 0)
-					gui.AlwaysOnTop = true
-					gui.Adornee = hrp
-					gui.Parent = screenGui
+local KeyGui = Instance.new("ScreenGui")
+KeyGui.Name = "ZylorvKeySystem"
+KeyGui.ResetOnSpawn = false
+KeyGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+KeyGui.DisplayOrder = 999999
+KeyGui.Parent = guiParent
 
-					local lbl = Instance.new("TextLabel")
-					lbl.Name = "RoleLabel"
-					lbl.Size = UDim2.fromScale(1, 1)
-					lbl.BackgroundTransparency = 0.35
-					lbl.BackgroundColor3 = Color3.fromRGB(10, 15, 28)
-					lbl.Font = Enum.Font.GothamBold
-					lbl.TextSize = 13
-					lbl.Parent = gui
+local NoticeGui = Instance.new("ScreenGui")
+NoticeGui.Name = "ZylorvKeyNotice"
+NoticeGui.ResetOnSpawn = false
+NoticeGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+NoticeGui.DisplayOrder = 1000000
+NoticeGui.Parent = guiParent
 
-					local corner = Instance.new("UICorner")
-					corner.CornerRadius = UDim.new(0, 6)
-					corner.Parent = lbl
+local KeyFrame = Instance.new("Frame")
+KeyFrame.Size = UDim2.fromOffset(310, 195)
+KeyFrame.Position = UDim2.new(0.5, -155, 0.5, -97)
+KeyFrame.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
+KeyFrame.BorderSizePixel = 0
+KeyFrame.Active = true
+KeyFrame.Parent = KeyGui
+Instance.new("UICorner", KeyFrame).CornerRadius = UDim.new(0, 12)
 
-					espRoleGuis[plr] = gui
-				else
-					gui.Adornee = hrp
-				end
-				local lbl = gui:FindFirstChild("RoleLabel")
-				if lbl then
-					lbl.Text = plr.Name .. " [" .. role .. "]"
-					lbl.TextColor3 = color
-				end
-			elseif espRoleGuis[plr] then
-				espRoleGuis[plr]:Destroy()
-				espRoleGuis[plr] = nil
-			end
-		end
-	end
-	for plr, gui in pairs(espRoleGuis) do
-		if not Players:FindFirstChild(plr.Name) then
-			if gui and gui.Parent then
-				gui:Destroy()
-			end
-			espRoleGuis[plr] = nil
-		end
-	end
-end
+local KeyStroke = Instance.new("UIStroke", KeyFrame)
+KeyStroke.Color = Color3.fromRGB(45, 130, 255)
+KeyStroke.Thickness = 1.5
 
-local function clearGunEsp()
-	if gunEspGui and gunEspGui.Parent then
-		gunEspGui:Destroy()
-	end
-	gunEspGui = nil
-	gunEspPart = nil
-end
-
-local function updateGunEsp()
-	if not states.espGun then
-		clearGunEsp()
-		return
-	end
-	local gunPart = findDroppedGun()
-	if not gunPart then
-		clearGunEsp()
-		return
-	end
-	if not gunEspGui or not gunEspGui.Parent or gunEspPart ~= gunPart then
-		clearGunEsp()
-		gunEspPart = gunPart
-		gunEspGui = Instance.new("BillboardGui")
-		gunEspGui.Name = "ZylorvGunESP"
-		gunEspGui.Size = UDim2.fromOffset(110, 30)
-		gunEspGui.StudsOffset = Vector3.new(0, 1.5, 0)
-		gunEspGui.AlwaysOnTop = true
-		gunEspGui.Adornee = gunPart
-		gunEspGui.Parent = screenGui
-
-		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.fromScale(1, 1)
-		lbl.BackgroundColor3 = Color3.fromRGB(15, 35, 80)
-		lbl.BackgroundTransparency = 0.25
-		lbl.TextColor3 = Color3.fromRGB(115, 220, 255)
-		lbl.Text = "GUN"
-		lbl.Font = Enum.Font.GothamBlack
-		lbl.TextSize = 14
-		lbl.Parent = gunEspGui
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 6)
-		corner.Parent = lbl
-	end
-end
-
-local function setNoclip(enabled)
-	local char = localPlayer.Character
-	if not char then
-		return
-	end
-	if enabled then
-		noclipSavedParts = {}
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") then
-				noclipSavedParts[part] = part.CanCollide
-				part.CanCollide = false
-			end
-		end
-	else
-		for part, prev in pairs(noclipSavedParts) do
-			if part and part.Parent then
-				part.CanCollide = prev
-			end
-		end
-		noclipSavedParts = {}
-		for _, part in ipairs(char:GetDescendants()) do
-			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-				part.CanCollide = true
-			end
-		end
-	end
-end
-
-local function setXray(enabled)
-	if enabled then
-		xraySavedParts = {}
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("BasePart") and not obj:IsDescendantOf(localPlayer.Character or workspace) then
-				if obj.LocalTransparencyModifier < 0.7 then
-					xraySavedParts[obj] = obj.Transparency
-					obj.Transparency = math.max(obj.Transparency, 0.72)
-				end
-			end
-		end
-	else
-		for part, prev in pairs(xraySavedParts) do
-			if part and part.Parent then
-				part.Transparency = prev
-			end
-		end
-		xraySavedParts = {}
-	end
-end
-
-local function setVisualCurrency(kind, valueStr)
-	local cleaned = string.gsub(tostring(valueStr), "%s+", "")
-	if cleaned == "" then
-		cleaned = "0"
-	end
-	local targetWords = kind == "coins" and {"coin", "coins", "moneda", "monedas"} or {"diamond", "diamonds", "diamante", "diamantes", "gem", "gems"}
-	local function scanGui(root)
-		for _, obj in ipairs(root:GetDescendants()) do
-			if obj:IsA("TextLabel") then
-				local txt = string.gsub(obj.Text, "%s+", "")
-				if tonumber(txt) ~= nil or txt == "0" then
-					local parent = obj.Parent
-					local matched = false
-					if parent then
-						for _, child in ipairs(parent:GetChildren()) do
-							if child:IsA("ImageLabel") or child:IsA("ImageButton") then
-								local n = string.lower(child.Name)
-								for _, w in ipairs(targetWords) do
-									if string.find(n, w, 1, true) then
-										matched = true
-										break
-									end
-								end
-							end
-							if matched then
-								break
-							end
-						end
-						local pn = string.lower(parent.Name)
-						for _, w in ipairs(targetWords) do
-							if string.find(pn, w, 1, true) then
-								matched = true
-								break
-							end
-						end
-					end
-					if matched then
-						obj.Text = cleaned
-					end
-				end
-			end
-		end
-	end
-	local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
-	if pg then
-		scanGui(pg)
-	end
-	pcall(function()
-		scanGui(CoreGui)
-	end)
-end
-
-local keyFrame = Instance.new("Frame")
-keyFrame.Name = "KeySystemFrame"
-keyFrame.Size = UDim2.fromOffset(330, 195)
-keyFrame.Position = UDim2.fromScale(0.5, 0.5)
-keyFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-keyFrame.BackgroundColor3 = Color3.fromRGB(10, 16, 30)
-keyFrame.BorderSizePixel = 0
-keyFrame.ZIndex = 20
-keyFrame.Parent = screenGui
-
-local keyCorner = Instance.new("UICorner")
-keyCorner.CornerRadius = UDim.new(0, 14)
-keyCorner.Parent = keyFrame
-
-local keyStroke = Instance.new("UIStroke")
-keyStroke.Color = Color3.fromRGB(45, 130, 255)
-keyStroke.Thickness = 1.5
-keyStroke.Parent = keyFrame
-
-local keyGrad = Instance.new("UIGradient")
-keyGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(8, 12, 22)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(18, 52, 118)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 9, 16))
+local KeyGrad = Instance.new("UIGradient", KeyFrame)
+KeyGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(10, 14, 24)),
+	ColorSequenceKeypoint.new(0.55, Color3.fromRGB(18, 45, 95)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 10, 16))
 })
-keyGrad.Rotation = 135
-keyGrad.Parent = keyFrame
+KeyGrad.Rotation = 135
 
-local keyTitle = Instance.new("TextLabel")
-keyTitle.Size = UDim2.new(1, -24, 0, 32)
-keyTitle.Position = UDim2.fromOffset(12, 10)
-keyTitle.BackgroundTransparency = 1
-keyTitle.Text = "ZylorvHub - Key System"
-keyTitle.TextColor3 = Color3.fromRGB(95, 175, 255)
-keyTitle.Font = Enum.Font.GothamBold
-keyTitle.TextSize = 18
-keyTitle.TextXAlignment = Enum.TextXAlignment.Left
-keyTitle.ZIndex = 21
-keyTitle.Parent = keyFrame
+local KeyTitle = Instance.new("TextLabel")
+KeyTitle.Size = UDim2.new(1, -24, 0, 34)
+KeyTitle.Position = UDim2.fromOffset(12, 10)
+KeyTitle.BackgroundTransparency = 1
+KeyTitle.Text = "ZylorvHub - Key System"
+KeyTitle.TextColor3 = Color3.fromRGB(90, 185, 255)
+KeyTitle.Font = Enum.Font.GothamBold
+KeyTitle.TextSize = 18
+KeyTitle.Parent = KeyFrame
 
-local keyInput = Instance.new("TextBox")
-keyInput.Size = UDim2.new(1, -24, 0, 38)
-keyInput.Position = UDim2.fromOffset(12, 52)
-keyInput.BackgroundColor3 = Color3.fromRGB(12, 20, 38)
-keyInput.TextColor3 = Color3.fromRGB(235, 245, 255)
-keyInput.PlaceholderText = "Ingresa la clave aquí..."
-keyInput.PlaceholderColor3 = Color3.fromRGB(120, 145, 185)
-keyInput.Text = ""
-keyInput.ClearTextOnFocus = false
-keyInput.Font = Enum.Font.GothamMedium
-keyInput.TextSize = 13
-keyInput.ZIndex = 21
-keyInput.Parent = keyFrame
+local KeyInput = Instance.new("TextBox")
+KeyInput.Size = UDim2.new(1, -28, 0, 40)
+KeyInput.Position = UDim2.fromOffset(14, 54)
+KeyInput.BackgroundColor3 = Color3.fromRGB(12, 16, 24)
+KeyInput.TextColor3 = Color3.fromRGB(235, 245, 255)
+KeyInput.PlaceholderText = "Ingresa tu key aquí..."
+KeyInput.PlaceholderColor3 = Color3.fromRGB(120, 140, 170)
+KeyInput.Text = ""
+KeyInput.ClearTextOnFocus = false
+KeyInput.Font = Enum.Font.Gotham
+KeyInput.TextSize = 13
+KeyInput.Parent = KeyFrame
+Instance.new("UICorner", KeyInput).CornerRadius = UDim.new(0, 8)
 
-local keyInputCorner = Instance.new("UICorner")
-keyInputCorner.CornerRadius = UDim.new(0, 8)
-keyInputCorner.Parent = keyInput
+local SubmitBtn = Instance.new("TextButton")
+SubmitBtn.Size = UDim2.new(0.48, -18, 0, 38)
+SubmitBtn.Position = UDim2.fromOffset(14, 108)
+SubmitBtn.BackgroundColor3 = Color3.fromRGB(25, 115, 245)
+SubmitBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SubmitBtn.Text = "Validar Key"
+SubmitBtn.Font = Enum.Font.GothamBold
+SubmitBtn.TextSize = 14
+SubmitBtn.Parent = KeyFrame
+Instance.new("UICorner", SubmitBtn).CornerRadius = UDim.new(0, 8)
 
-local keyInputStroke = Instance.new("UIStroke")
-keyInputStroke.Color = Color3.fromRGB(45, 110, 210)
-keyInputStroke.Thickness = 1
-keyInputStroke.Parent = keyInput
+local GetKeyBtn = Instance.new("TextButton")
+GetKeyBtn.Size = UDim2.new(0.48, -18, 0, 38)
+GetKeyBtn.Position = UDim2.new(0.52, 4, 0, 108)
+GetKeyBtn.BackgroundColor3 = Color3.fromRGB(20, 38, 68)
+GetKeyBtn.TextColor3 = Color3.fromRGB(120, 200, 255)
+GetKeyBtn.Text = "Get Key"
+GetKeyBtn.Font = Enum.Font.GothamBold
+GetKeyBtn.TextSize = 14
+GetKeyBtn.Parent = KeyFrame
+Instance.new("UICorner", GetKeyBtn).CornerRadius = UDim.new(0, 8)
 
-local getKeyBtn = Instance.new("TextButton")
-getKeyBtn.Size = UDim2.new(0.48, -16, 0, 38)
-getKeyBtn.Position = UDim2.fromOffset(12, 102)
-getKeyBtn.BackgroundColor3 = Color3.fromRGB(22, 68, 145)
-getKeyBtn.TextColor3 = Color3.fromRGB(240, 248, 255)
-getKeyBtn.Text = "Get Key"
-getKeyBtn.Font = Enum.Font.GothamBold
-getKeyBtn.TextSize = 14
-getKeyBtn.ZIndex = 21
-getKeyBtn.Parent = keyFrame
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -24, 0, 24)
+StatusLabel.Position = UDim2.fromOffset(12, 156)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "Esperando clave..."
+StatusLabel.TextColor3 = Color3.fromRGB(170, 195, 225)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+StatusLabel.Parent = KeyFrame
 
-local getKeyCorner = Instance.new("UICorner")
-getKeyCorner.CornerRadius = UDim.new(0, 8)
-getKeyCorner.Parent = getKeyBtn
+local NoticeFrame = Instance.new("Frame")
+NoticeFrame.Size = UDim2.fromOffset(250, 116)
+NoticeFrame.BackgroundColor3 = Color3.fromRGB(12, 16, 26)
+NoticeFrame.BorderSizePixel = 0
+NoticeFrame.Visible = false
+NoticeFrame.Active = true
+NoticeFrame.Parent = NoticeGui
+Instance.new("UICorner", NoticeFrame).CornerRadius = UDim.new(0, 10)
 
-local submitKeyBtn = Instance.new("TextButton")
-submitKeyBtn.Size = UDim2.new(0.48, -16, 0, 38)
-submitKeyBtn.Position = UDim2.new(0.52, 4, 0, 102)
-submitKeyBtn.BackgroundColor3 = Color3.fromRGB(35, 125, 235)
-submitKeyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-submitKeyBtn.Text = "Verificar"
-submitKeyBtn.Font = Enum.Font.GothamBold
-submitKeyBtn.TextSize = 14
-submitKeyBtn.ZIndex = 21
-submitKeyBtn.Parent = keyFrame
+local NoticeStroke = Instance.new("UIStroke", NoticeFrame)
+NoticeStroke.Color = Color3.fromRGB(60, 170, 255)
+NoticeStroke.Thickness = 1.4
 
-local submitKeyCorner = Instance.new("UICorner")
-submitKeyCorner.CornerRadius = UDim.new(0, 8)
-submitKeyCorner.Parent = submitKeyBtn
+local NoticeText = Instance.new("TextLabel")
+NoticeText.Size = UDim2.new(1, -16, 0, 36)
+NoticeText.Position = UDim2.fromOffset(8, 8)
+NoticeText.BackgroundTransparency = 1
+NoticeText.Text = "Enlace copiado al portapapeles"
+NoticeText.TextColor3 = Color3.fromRGB(115, 225, 165)
+NoticeText.Font = Enum.Font.GothamBold
+NoticeText.TextSize = 13
+NoticeText.TextWrapped = true
+NoticeText.Parent = NoticeFrame
 
-local keyStatus = Instance.new("TextLabel")
-keyStatus.Size = UDim2.new(1, -24, 0, 28)
-keyStatus.Position = UDim2.fromOffset(12, 150)
-keyStatus.BackgroundTransparency = 1
-keyStatus.Text = ""
-keyStatus.TextColor3 = Color3.fromRGB(255, 110, 110)
-keyStatus.Font = Enum.Font.GothamMedium
-keyStatus.TextSize = 12
-keyStatus.TextXAlignment = Enum.TextXAlignment.Left
-keyStatus.ZIndex = 21
-keyStatus.Parent = keyFrame
+local NoticeBox = Instance.new("TextBox")
+NoticeBox.Size = UDim2.new(1, -16, 0, 54)
+NoticeBox.Position = UDim2.fromOffset(8, 50)
+NoticeBox.BackgroundColor3 = Color3.fromRGB(8, 11, 18)
+NoticeBox.TextColor3 = Color3.fromRGB(215, 235, 255)
+NoticeBox.Text = KEY_URL
+NoticeBox.TextEditable = false
+NoticeBox.ClearTextOnFocus = false
+NoticeBox.MultiLine = true
+NoticeBox.TextWrapped = true
+NoticeBox.Font = Enum.Font.Code
+NoticeBox.TextSize = 10
+NoticeBox.Parent = NoticeFrame
+Instance.new("UICorner", NoticeBox).CornerRadius = UDim.new(0, 6)
 
-local externalNotice = Instance.new("Frame")
-externalNotice.Name = "ExternalKeyNotice"
-externalNotice.Size = UDim2.fromOffset(270, 86)
-externalNotice.Position = UDim2.new(0.5, 182, 0.5, -43)
-externalNotice.BackgroundColor3 = Color3.fromRGB(10, 18, 34)
-externalNotice.BorderSizePixel = 0
-externalNotice.Visible = false
-externalNotice.ZIndex = 30
-externalNotice.Parent = screenGui
-
-local noticeCorner = Instance.new("UICorner")
-noticeCorner.CornerRadius = UDim.new(0, 10)
-noticeCorner.Parent = externalNotice
-
-local noticeStroke = Instance.new("UIStroke")
-noticeStroke.Color = Color3.fromRGB(60, 160, 255)
-noticeStroke.Thickness = 1.5
-noticeStroke.Parent = externalNotice
-
-local noticeTitle = Instance.new("TextLabel")
-noticeTitle.Size = UDim2.new(1, -16, 0, 26)
-noticeTitle.Position = UDim2.fromOffset(8, 6)
-noticeTitle.BackgroundTransparency = 1
-noticeTitle.Text = "Enlace copiado al portapapeles"
-noticeTitle.TextColor3 = Color3.fromRGB(115, 210, 255)
-noticeTitle.Font = Enum.Font.GothamBold
-noticeTitle.TextSize = 13
-noticeTitle.TextXAlignment = Enum.TextXAlignment.Left
-noticeTitle.ZIndex = 31
-noticeTitle.Parent = externalNotice
-
-local noticeLink = Instance.new("TextLabel")
-noticeLink.Size = UDim2.new(1, -16, 0, 46)
-noticeLink.Position = UDim2.fromOffset(8, 32)
-noticeLink.BackgroundTransparency = 1
-noticeLink.Text = KEY_LINK
-noticeLink.TextColor3 = Color3.fromRGB(225, 238, 255)
-noticeLink.Font = Enum.Font.Gotham
-noticeLink.TextSize = 10
-noticeLink.TextWrapped = true
-noticeLink.TextXAlignment = Enum.TextXAlignment.Left
-noticeLink.TextYAlignment = Enum.TextYAlignment.Top
-noticeLink.ZIndex = 31
-noticeLink.Parent = externalNotice
-
-local floatBtn = Instance.new("ImageButton")
-floatBtn.Name = "FloatingToggle"
-floatBtn.Size = UDim2.fromOffset(52, 52)
-floatBtn.Position = UDim2.new(0.5, -26, 0, 14)
-floatBtn.BackgroundTransparency = 1
-floatBtn.Image = ICON_ASSET
-floatBtn.ScaleType = Enum.ScaleType.Fit
-floatBtn.Visible = false
-floatBtn.ZIndex = 40
-floatBtn.Parent = screenGui
-
-local hubFrame = Instance.new("Frame")
-hubFrame.Name = "ZylorvHubMain"
-hubFrame.Size = hubClosedSize
-hubFrame.Position = UDim2.fromScale(0.5, 0.5)
-hubFrame.AnchorPoint = Vector2.new(0.5, 0.5)
-hubFrame.BackgroundColor3 = Color3.fromRGB(10, 18, 36)
-hubFrame.BorderSizePixel = 0
-hubFrame.ClipsDescendants = true
-hubFrame.Visible = false
-hubFrame.ZIndex = 10
-hubFrame.Parent = screenGui
-
-local hubCorner = Instance.new("UICorner")
-hubCorner.CornerRadius = UDim.new(0, 16)
-hubCorner.Parent = hubFrame
-
-local hubStroke = Instance.new("UIStroke")
-hubStroke.Color = Color3.fromRGB(50, 140, 255)
-hubStroke.Thickness = 1.6
-hubStroke.Parent = hubFrame
-
-local hubGrad = Instance.new("UIGradient")
-hubGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 9, 17)),
-	ColorSequenceKeypoint.new(0.28, Color3.fromRGB(15, 48, 112)),
-	ColorSequenceKeypoint.new(0.62, Color3.fromRGB(8, 14, 28)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 76, 168))
-})
-hubGrad.Rotation = 125
-hubGrad.Parent = hubFrame
-
-local blot1 = Instance.new("Frame")
-blot1.Size = UDim2.fromOffset(190, 150)
-blot1.Position = UDim2.fromOffset(-25, 25)
-blot1.BackgroundColor3 = Color3.fromRGB(24, 92, 205)
-blot1.BackgroundTransparency = 0.72
-blot1.BorderSizePixel = 0
-blot1.ZIndex = 11
-blot1.Parent = hubFrame
-
-local blot1Corner = Instance.new("UICorner")
-blot1Corner.CornerRadius = UDim.new(1, 0)
-blot1Corner.Parent = blot1
-
-local blot2 = Instance.new("Frame")
-blot2.Size = UDim2.fromOffset(220, 170)
-blot2.Position = UDim2.new(1, -160, 1, -100)
-blot2.BackgroundColor3 = Color3.fromRGB(5, 8, 16)
-blot2.BackgroundTransparency = 0.45
-blot2.BorderSizePixel = 0
-blot2.ZIndex = 11
-blot2.Parent = hubFrame
-
-local blot2Corner = Instance.new("UICorner")
-blot2Corner.CornerRadius = UDim.new(1, 0)
-blot2Corner.Parent = blot2
-
-local topBar = Instance.new("Frame")
-topBar.Name = "TopBar"
-topBar.Size = UDim2.new(1, -28, 0, 52)
-topBar.Position = UDim2.fromOffset(14, 12)
-topBar.BackgroundColor3 = Color3.fromRGB(9, 17, 34)
-topBar.BackgroundTransparency = 0.15
-topBar.BorderSizePixel = 0
-topBar.ZIndex = 13
-topBar.Parent = hubFrame
-
-local topBarCorner = Instance.new("UICorner")
-topBarCorner.CornerRadius = UDim.new(0, 12)
-topBarCorner.Parent = topBar
-
-local topBarStroke = Instance.new("UIStroke")
-topBarStroke.Color = Color3.fromRGB(45, 130, 245)
-topBarStroke.Thickness = 1
-topBarStroke.Parent = topBar
-
-local topIcon = Instance.new("ImageLabel")
-topIcon.Size = UDim2.fromOffset(40, 40)
-topIcon.Position = UDim2.fromOffset(6, 6)
-topIcon.BackgroundTransparency = 1
-topIcon.Image = ICON_ASSET
-topIcon.ScaleType = Enum.ScaleType.Fit
-topIcon.ZIndex = 14
-topIcon.Parent = topBar
-
-local topTitle = Instance.new("TextLabel")
-topTitle.Size = UDim2.new(1, -100, 1, 0)
-topTitle.Position = UDim2.fromOffset(54, 0)
-topTitle.BackgroundTransparency = 1
-topTitle.Text = "ZylorvHub"
-topTitle.TextColor3 = Color3.fromRGB(58, 155, 255)
-topTitle.Font = Enum.Font.GothamBlack
-topTitle.TextSize = 20
-topTitle.TextXAlignment = Enum.TextXAlignment.Left
-topTitle.ZIndex = 14
-topTitle.Parent = topBar
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.fromOffset(36, 36)
-minBtn.Position = UDim2.new(1, -44, 0.5, -18)
-minBtn.BackgroundColor3 = Color3.fromRGB(20, 46, 92)
-minBtn.TextColor3 = Color3.fromRGB(220, 238, 255)
-minBtn.Text = "-"
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 22
-minBtn.ZIndex = 14
-minBtn.Parent = topBar
-
-local minCorner = Instance.new("UICorner")
-minCorner.CornerRadius = UDim.new(0, 9)
-minCorner.Parent = minBtn
-
-local contentScroll = Instance.new("ScrollingFrame")
-contentScroll.Name = "FeaturesArea"
-contentScroll.Size = UDim2.new(1, -28, 1, -80)
-contentScroll.Position = UDim2.fromOffset(14, 72)
-contentScroll.BackgroundTransparency = 1
-contentScroll.ScrollBarThickness = 4
-contentScroll.CanvasSize = UDim2.fromOffset(0, 0)
-contentScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-contentScroll.ZIndex = 13
-contentScroll.Parent = hubFrame
-
-local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 8)
-listLayout.SortOrder = Enum.SortOrlocal function createSwitchRow(labelText, orderIndex, stateKey, onToggle)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -6, 0, 40)
-	row.LayoutOrder = orderIndex
-	row.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
-	row.BackgroundTransparency = 0.25
-	row.BorderSizePixel = 0
-	row.ZIndex = 14
-	row.Parent = contentScroll
-
-	local rowCorner = Instance.new("UICorner")
-	rowCorner.CornerRadius = UDim.new(0, 10)
-	rowCorner.Parent = row
-
-	local rowStroke = Instance.new("UIStroke")
-	rowStroke.Color = Color3.fromRGB(36, 98, 196)
-	rowStroke.Thickness = 1
-	rowStroke.Parent = row
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, -90, 1, 0)
-	lbl.Position = UDim2.fromOffset(14, 0)
-	lbl.BackgroundTransparency = 1
-	lbl.Text = labelText
-	lbl.TextColor3 = Color3.fromRGB(230, 242, 255)
-	lbl.Font = Enum.Font.GothamBold
-	lbl.TextSize = 13
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.ZIndex = 15
-	lbl.Parent = row
-
-	local track = Instance.new("TextButton")
-	track.Size = UDim2.fromOffset(56, 28)
-	track.Position = UDim2.new(1, -68, 0.5, -14)
-	track.BackgroundColor3 = Color3.fromRGB(42, 52, 74)
-	track.Text = ""
-	track.AutoButtonColor = false
-	track.ZIndex = 15
-	track.Parent = row
-
-	local trackCorner = Instance.new("UICorner")
-	trackCorner.CornerRadius = UDim.new(1, 0)
-	trackCorner.Parent = track
-
-	local knob = Instance.new("Frame")
-	knob.Size = UDim2.fromOffset(22, 22)
-	knob.Position = UDim2.fromOffset(3, 3)
-	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	knob.BorderSizePixel = 0
-	knob.ZIndex = 16
-	knob.Parent = track
-
-	local knobCorner = Instance.new("UICorner")
-	knobCorner.CornerRadius = UDim.new(1, 0)
-	knobCorner.Parent = knob
-
-	local function refreshVisual(active)
-		local targetPos = active and UDim2.fromOffset(31, 3) or UDim2.fromOffset(3, 3)
-		local targetColor = active and Color3.fromRGB(32, 136, 255) or Color3.fromRGB(42, 52, 74)
-		TweenService:Create(knob, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = targetPos
-		}):Play()
-		TweenService:Create(track, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			BackgroundColor3 = targetColor
-		}):Play()
+local function positionNoticeRight()
+	local vp = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+	local keyPos = KeyFrame.AbsolutePosition
+	local keySize = KeyFrame.AbsoluteSize
+	local noticeSize = NoticeFrame.AbsoluteSize
+	local targetX = keyPos.X + keySize.X + 12
+	local targetY = keyPos.Y + 20
+	if targetX + noticeSize.X > vp.X - 8 then
+		targetX = math.max(8, vp.X - noticeSize.X - 8)
 	end
-
-	track.MouseButton1Click:Connect(function()
-		states[stateKey] = not states[stateKey]
-		refreshVisual(states[stateKey])
-		if onToggle then
-			onToggle(states[stateKey])
-		end
-	end)
+	if targetY + noticeSize.Y > vp.Y - 8 then
+		targetY = math.max(8, vp.Y - noticeSize.Y - 8)
+	end
+	NoticeFrame.Position = UDim2.fromOffset(targetX, targetY)
 end
 
-local function createActionRow(labelText, orderIndex, onClick)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -6, 0, 40)
-	btn.LayoutOrder = orderIndex
-	btn.BackgroundColor3 = Color3.fromRGB(18, 56, 128)
-	btn.TextColor3 = Color3.fromRGB(235, 246, 255)
-	btn.Text = labelText
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 13
-	btn.ZIndex = 14
-	btn.Parent = contentScroll
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 10)
-	corner.Parent = btn
-
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(55, 135, 245)
-	stroke.Thickness = 1
-	stroke.Parent = btn
-
-	btn.MouseButton1Click:Connect(function()
-		if onClick then
-			onClick()
-		end
-	end)
-end
-
-local function createCurrencyRow(placeholderText, buttonText, orderIndex, kind)
-	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -6, 0, 42)
-	row.LayoutOrder = orderIndex
-	row.BackgroundColor3 = Color3.fromRGB(11, 22, 44)
-	row.BackgroundTransparency = 0.25
-	row.BorderSizePixel = 0
-	row.ZIndex = 14
-	row.Parent = contentScroll
-
-	local rowCorner = Instance.new("UICorner")
-	rowCorner.CornerRadius = UDim.new(0, 10)
-	rowCorner.Parent = row
-
-	local rowStroke = Instance.new("UIStroke")
-	rowStroke.Color = Color3.fromRGB(36, 98, 196)
-	rowStroke.Thickness = 1
-	rowStroke.Parent = row
-
-	local box = Instance.new("TextBox")
-	box.Size = UDim2.new(0.56, -12, 0, 30)
-	box.Position = UDim2.fromOffset(8, 6)
-	box.BackgroundColor3 = Color3.fromRGB(8, 16, 32)
-	box.TextColor3 = Color3.fromRGB(240, 248, 255)
-	box.PlaceholderText = placeholderText
-	box.PlaceholderColor3 = Color3.fromRGB(125, 150, 185)
-	box.Text = ""
-	box.ClearTextOnFocus = false
-	box.Font = Enum.Font.GothamMedium
-	box.TextSize = 12
-	box.ZIndex = 15
-	box.Parent = row
-
-	local boxCorner = Instance.new("UICorner")
-	boxCorner.CornerRadius = UDim.new(0, 7)
-	boxCorner.Parent = box
-
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(0.42, -8, 0, 30)
-	btn.Position = UDim2.new(0.58, 0, 0, 6)
-	btn.BackgroundColor3 = Color3.fromRGB(30, 118, 225)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Text = buttonText
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.ZIndex = 15
-	btn.Parent = row
-
-	local btnCorner = Instance.new("UICorner")
-	btnCorner.CornerRadius = UDim.new(0, 7)
-	btnCorner.Parent = btn
-
-	btn.MouseButton1Click:Connect(function()
-		setVisualCurrency(kind, box.Text)
-	end)
-end
-
-createSwitchRow("AIMBOT (MURDER - SHERIFF GUN)", 1, "aimbot", nil)
-createSwitchRow("ESP ROLES", 2, "espRoles", function(active)
-	if not active then
-		clearRoleEsp()
-	end
-end)
-createSwitchRow("ESP GUN", 3, "espGun", function(active)
-	if not active then
-		clearGunEsp()
-	end
-end)
-createSwitchRow("NOCLIP", 4, "noclip", function(active)
-	setNoclip(active)
-end)
-createSwitchRow("X-RAY", 5, "xray", function(active)
-	setXray(active)
-end)
-createActionRow("TP GUN", 6, function()
-	local gunPart = findDroppedGun()
-	local _, _, hrp = getCharacterParts()
-	if gunPart and hrp then
-		hrp.CFrame = gunPart.CFrame + Vector3.new(0, 3, 0)
-	end
-end)
-createCurrencyRow("Número monedas...", "SET COINS", 7, "coins")
-createCurrencyRow("Número diamantes...", "SET DIAMOND", 8, "diamonds")
-
-local function setHubOpen(open)
-	if isAnimatingHub then
-		return
-	end
-	isAnimatingHub = true
-	hubOpen = open
-	if open then
-		floatBtn.Visible = false
-		hubFrame.Size = UDim2.fromOffset(hubFullSize.X.Offset, 0)
-		hubFrame.Visible = true
-		local tween = TweenService:Create(hubFrame, TweenInfo.new(0.75, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-			Size = hubFullSize
-		})
-		tween:Play()
-		tween.Completed:Connect(function()
-			isAnimatingHub = false
-		end)
+GetKeyBtn.MouseButton1Click:Connect(function()
+	local copied = copyToClipboard(KEY_URL)
+	NoticeBox.Text = KEY_URL
+	NoticeFrame.Visible = true
+	positionNoticeRight()
+	if copied then
+		NoticeText.Text = "Enlace copiado al portapapeles"
+		NoticeText.TextColor3 = Color3.fromRGB(115, 225, 165)
+		StatusLabel.Text = "Link copiado. Pegalo en tu navegador."
+		StatusLabel.TextColor3 = Color3.fromRGB(115, 225, 165)
 	else
-		local tween = TweenService:Create(hubFrame, TweenInfo.new(0.7, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
-			Size = hubClosedSize
-		})
-		tween:Play()
-		tween.Completed:Connect(function()
-			hubFrame.Visible = false
-			floatBtn.Visible = true
-			isAnimatingHub = false
-		end)
-	end
-end
-
-getKeyBtn.MouseButton1Click:Connect(function()
-	copyToClipboard(KEY_LINK)
-	externalNotice.Visible = true
-	keyStatus.TextColor3 = Color3.fromRGB(115, 215, 255)
-	keyStatus.Text = "Enlace copiado. Revisa el aviso a la derecha."
-end)
-
-submitKeyBtn.MouseButton1Click:Connect(function()
-	local entered = string.gsub(keyInput.Text, "^%s*(.-)%s*$", "%1")
-	if entered == VALID_KEY then
-		externalNotice:Destroy()
-		keyFrame:Destroy()
-		floatBtn.Visible = true
-		setHubOpen(true)
-	else
-		keyStatus.TextColor3 = Color3.fromRGB(255, 105, 105)
-		keyStatus.Text = "Clave incorrecta."
+		NoticeText.Text = "Copia el enlace manualmente:"
+		NoticeText.TextColor3 = Color3.fromRGB(255, 200, 90)
+		StatusLabel.Text = "Usa el recuadro lateral para copiar."
+		StatusLabel.TextColor3 = Color3.fromRGB(255, 200, 90)
 	end
 end)
+local HubGui = Instance.new("ScreenGui")
+HubGui.Name = "ZylorvHubGui"
+HubGui.ResetOnSpawn = false
+HubGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+HubGui.DisplayOrder = 999998
+HubGui.Enabled = false
+HubGui.Parent = guiParent
 
-minBtn.MouseButton1Click:Connect(function()
-	if hubOpen then
-		setHubOpen(false)
-	end
-end)
+local FloatBtn = Instance.new("ImageButton")
+FloatBtn.Name = "FloatingToggle"
+FloatBtn.Size = UDim2.fromOffset(54, 54)
+FloatBtn.Position = UDim2.new(0.5, -27, 0, 14)
+FloatBtn.BackgroundTransparency = 1
+FloatBtn.Image = ICON_ASSET
+FloatBtn.ScaleType = Enum.ScaleType.Fit
+FloatBtn.Active = true
+FloatBtn.Visible = false
+FloatBtn.Parent = HubGui
+Instance.new("UICorner", FloatBtn).CornerRadius = UDim.new(1, 0)
 
 local draggingFloat = false
-local dragStartInputPos = nil
-local dragStartBtnPos = nil
-local dragGoalPos = nil
-local dragMoved = false
+local dragStartInput = Vector2.zero
+local floatStartPos = FloatBtn.Position
+local floatTargetPos = FloatBtn.Position
+local floatMoved = false
 
-floatBtn.InputBegan:Connect(function(input)
+FloatBtn.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 		draggingFloat = true
-		dragMoved = false
-		dragStartInputPos = input.Position
-		dragStartBtnPos = floatBtn.Position
-		dragGoalPos = floatBtn.Position
+		floatMoved = false
+		dragStartInput = input.Position
+		floatStartPos = FloatBtn.Position
 	end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-	if not draggingFloat then
-		return
-	end
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-		local delta = input.Position - dragStartInputPos
+	if draggingFloat and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStartInput
 		if delta.Magnitude > 6 then
-			dragMoved = true
+			floatMoved = true
 		end
-		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-		local newX = math.clamp(dragStartBtnPos.X.Offset + delta.X, 4, math.max(4, vp.X - floatBtn.AbsoluteSize.X - 4))
-		local newY = math.clamp(dragStartBtnPos.Y.Offset + delta.Y, 4, math.max(4, vp.Y - floatBtn.AbsoluteSize.Y - 4))
-		dragGoalPos = UDim2.fromOffset(newX, newY)
+		local vp = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+		local sz = FloatBtn.AbsoluteSize
+		local nx = math.clamp(floatStartPos.X.Offset + delta.X, 6, vp.X - sz.X - 6)
+		local ny = math.clamp(floatStartPos.Y.Offset + delta.Y, 6, vp.Y - sz.Y - 6)
+		floatTargetPos = UDim2.fromOffset(nx, ny)
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		if draggingFloat then
-			draggingFloat = false
-			if not dragMoved and not hubOpen then
-				setHubOpen(true)
+		draggingFloat = false
+	end
+end)
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "ZylorvHubMain"
+MainFrame.Size = UDim2.fromOffset(340, 390)
+MainFrame.Position = UDim2.new(0.5, -170, 0.5, -195)
+MainFrame.BackgroundColor3 = Color3.fromRGB(12, 18, 34)
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.Visible = false
+MainFrame.Active = true
+MainFrame.Parent = HubGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
+
+local MainStroke = Instance.new("UIStroke", MainFrame)
+MainStroke.Color = Color3.fromRGB(45, 135, 255)
+MainStroke.Thickness = 1.6
+
+local MainGrad = Instance.new("UIGradient", MainFrame)
+MainGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(6, 10, 18)),
+	ColorSequenceKeypoint.new(0.35, Color3.fromRGB(18, 55, 125)),
+	ColorSequenceKeypoint.new(0.7, Color3.fromRGB(8, 12, 22)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(28, 85, 180))
+})
+MainGrad.Rotation = 120
+
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, -24, 0, 48)
+TopBar.Position = UDim2.fromOffset(12, 10)
+TopBar.BackgroundColor3 = Color3.fromRGB(10, 16, 30)
+TopBar.BackgroundTransparency = 0.25
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
+
+local TopIcon = Instance.new("ImageLabel")
+TopIcon.Size = UDim2.fromOffset(32, 32)
+TopIcon.Position = UDim2.new(0, 10, 0.5, -16)
+TopIcon.BackgroundTransparency = 1
+TopIcon.Image = ICON_ASSET
+TopIcon.Parent = TopBar
+Instance.new("UICorner", TopIcon).CornerRadius = UDim.new(1, 0)
+
+local TopTitle = Instance.new("TextLabel")
+TopTitle.Size = UDim2.new(1, -96, 1, 0)
+TopTitle.Position = UDim2.fromOffset(50, 0)
+TopTitle.BackgroundTransparency = 1
+TopTitle.Text = "ZylorvHub"
+TopTitle.TextColor3 = Color3.fromRGB(70, 175, 255)
+TopTitle.Font = Enum.Font.GothamBlack
+TopTitle.TextSize = 18
+TopTitle.TextXAlignment = Enum.TextXAlignment.Left
+TopTitle.Parent = TopBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(32, 32)
+MinBtn.Position = UDim2.new(1, -40, 0.5, -16)
+MinBtn.BackgroundColor3 = Color3.fromRGB(25, 55, 105)
+MinBtn.TextColor3 = Color3.fromRGB(170, 220, 255)
+MinBtn.Text = "-"
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 20
+MinBtn.Parent = TopBar
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 8)
+
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Size = UDim2.new(1, -24, 1, -76)
+Scroll.Position = UDim2.fromOffset(12, 66)
+Scroll.BackgroundTransparency = 1
+Scroll.ScrollBarThickness = 5
+Scroll.ScrollBarImageColor3 = Color3.fromRGB(65, 155, 255)
+Scroll.CanvasSize = UDim2.fromOffset(0, 0)
+Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Scroll.Parent = MainFrame
+
+local ListLayout = Instance.new("UIListLayout", Scroll)
+ListLayout.Padding = UDim.new(0, 8)
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local States = {
+	Aimbot = false,
+	EspRoles = false,
+	EspGun = false,
+	Noclip = false,
+	Xray = false
+}
+
+local function createSwitch(labelText, order, onToggle)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -6, 0, 44)
+	row.BackgroundColor3 = Color3.fromRGB(11, 18, 34)
+	row.BackgroundTransparency = 0.2
+	row.LayoutOrder = order
+	row.Parent = Scroll
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+
+	local stroke = Instance.new("UIStroke", row)
+	stroke.Color = Color3.fromRGB(35, 95, 185)
+	stroke.Thickness = 1
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -76, 1, 0)
+	lbl.Position = UDim2.fromOffset(12, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(220, 238, 255)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.fromOffset(50, 26)
+	track.Position = UDim2.new(1, -62, 0.5, -13)
+	track.BackgroundColor3 = Color3.fromRGB(40, 50, 70)
+	track.Text = ""
+	track.AutoButtonColor = false
+	track.Parent = row
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(20, 20)
+	knob.Position = UDim2.fromOffset(3, 3)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.Parent = track
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local active = false
+	local function setState(val)
+		active = val
+		local tInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		if active then
+			TweenService:Create(track, tInfo, {BackgroundColor3 = Color3.fromRGB(35, 145, 255)}):Play()
+			TweenService:Create(knob, tInfo, {Position = UDim2.fromOffset(27, 3)}):Play()
+		else
+			TweenService:Create(track, tInfo, {BackgroundColor3 = Color3.fromRGB(40, 50, 70)}):Play()
+			TweenService:Create(knob, tInfo, {Position = UDim2.fromOffset(3, 3)}):Play()
+		end
+		onToggle(active)
+	end
+
+	track.MouseButton1Click:Connect(function()
+		setState(not active)
+	end)
+end
+
+local function createActionRow(labelText, placeholder, order, onClick)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -6, 0, 46)
+	row.BackgroundColor3 = Color3.fromRGB(11, 18, 34)
+	row.BackgroundTransparency = 0.2
+	row.LayoutOrder = order
+	row.Parent = Scroll
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+
+	local stroke = Instance.new("UIStroke", row)
+	stroke.Color = Color3.fromRGB(35, 95, 185)
+	stroke.Thickness = 1
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0.42, -8, 0, 32)
+	box.Position = UDim2.fromOffset(8, 7)
+	box.BackgroundColor3 = Color3.fromRGB(8, 12, 22)
+	box.TextColor3 = Color3.fromRGB(235, 245, 255)
+	box.PlaceholderText = placeholder
+	box.PlaceholderColor3 = Color3.fromRGB(115, 140, 170)
+	box.Text = ""
+	box.ClearTextOnFocus = false
+	box.Font = Enum.Font.Gotham
+	box.TextSize = 12
+	box.Parent = row
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0.58, -12, 0, 32)
+	btn.Position = UDim2.new(0.42, 4, 0, 7)
+	btn.BackgroundColor3 = Color3.fromRGB(24, 110, 235)
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Text = labelText
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Parent = row
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	btn.MouseButton1Click:Connect(function()
+		onClick(box.Text)
+	end)
+end
+
+local function createButtonRow(labelText, order, onClick)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -6, 0, 44)
+	btn.BackgroundColor3 = Color3.fromRGB(22, 95, 210)
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Text = labelText
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	btn.LayoutOrder = order
+	btn.Parent = Scroll
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 9)
+	btn.MouseButton1Click:Connect(onClick)
+end
+local originalCollision = {}
+local xrayCache = {}
+local roleTags = {}
+local gunHighlight = nil
+
+local function clearRoleEsp()
+	for plr, gui in pairs(roleTags) do
+		if gui then
+			pcall(function() gui:Destroy() end)
+		end
+		roleTags[plr] = nil
+	end
+end
+
+local function clearGunEsp()
+	if gunHighlight then
+		pcall(function() gunHighlight:Destroy() end)
+		gunHighlight = nil
+	end
+end
+
+local function applyXray(enabled)
+	if enabled then
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") and not obj:IsDescendantOf(LocalPlayer.Character or Workspace) then
+				if xrayCache[obj] == nil then
+					xrayCache[obj] = obj.LocalTransparencyModifier
+				end
+				obj.LocalTransparencyModifier = 0.65
+			end
+		end
+	else
+		for obj, orig in pairs(xrayCache) do
+			if obj and obj.Parent then
+				pcall(function()
+					obj.LocalTransparencyModifier = orig
+				end)
+			end
+		end
+		table.clear(xrayCache)
+	end
+end
+
+local function restoreNoclip()
+	for part, canCollide in pairs(originalCollision) do
+		if part and part.Parent then
+			pcall(function()
+				part.CanCollide = canCollide
+			end)
+		end
+	end
+	table.clear(originalCollision)
+end
+
+local function findCounterLabel(keywords)
+	local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	if not pg then
+		return nil
+	end
+	for _, d in ipairs(pg:GetDescendants()) do
+		if d:IsA("TextLabel") then
+			local n = d.Name:lower()
+			local p = d.Parent and d.Parent.Name:lower() or ""
+			for _, kw in ipairs(keywords) do
+				if n:find(kw) or p:find(kw) then
+					return d
+				end
 			end
 		end
 	end
+	return nil
+end
+
+local function setVisualCounter(keywords, rawText)
+	local num = tonumber(rawText:match("%d+"))
+	if not num then
+		num = 0
+	end
+	local lbl = findCounterLabel(keywords)
+	if lbl then
+		lbl.Text = tostring(num)
+	end
+end
+
+createSwitch("AIMBOT", 1, function(v) States.Aimbot = v end)
+createSwitch("ESP ROLES", 2, function(v)
+	States.EspRoles = v
+	if not v then clearRoleEsp() end
+end)
+createSwitch("ESP GUN", 3, function(v)
+	States.EspGun = v
+	if not v then clearGunEsp() end
+end)
+createSwitch("NOCLIP", 4, function(v)
+	States.Noclip = v
+	if not v then restoreNoclip() end
+end)
+createSwitch("X-RAY", 5, function(v)
+	States.Xray = v
+	applyXray(v)
+end)
+createButtonRow("TP GUN", 6, function()
+	local _, _, hrp = getCharacterParts(LocalPlayer)
+	local gun = findDroppedGun()
+	if hrp and gun then
+		hrp.CFrame = gun.CFrame + Vector3.new(0, 2.5, 0)
+	end
+end)
+createActionRow("SET COINS", "0", 7, function(txt)
+	setVisualCounter({"coin", "coins", "moneda"}, txt)
+end)
+createActionRow("SET DIAMOND", "0", 8, function(txt)
+	setVisualCounter({"diamond", "diamonds", "gem", "gems"}, txt)
 end)
 
-localPlayer.CharacterAdded:Connect(function()
-	noclipSavedParts = {}
-	xraySavedParts = {}
-	clearRoleEsp()
-	clearGunEsp()
+local function openHubSlow()
+	FloatBtn.Visible = false
+	MainFrame.Size = UDim2.fromOffset(220, 120)
+	MainFrame.Position = UDim2.new(0.5, -110, 0.5, -60)
+	MainFrame.Visible = true
+	local info = TweenInfo.new(0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	TweenService:Create(MainFrame, info, {
+		Size = UDim2.fromOffset(340, 390),
+		Position = UDim2.new(0.5, -170, 0.5, -195)
+	}):Play()
+end
+
+local function minimizeHubSlow()
+	local info = TweenInfo.new(0.42, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+	local tw = TweenService:Create(MainFrame, info, {
+		Size = UDim2.fromOffset(80, 40),
+		Position = UDim2.new(0.5, -40, 0, 20)
+	})
+	tw:Play()
+	tw.Completed:Connect(function()
+		MainFrame.Visible = false
+		FloatBtn.Visible = true
+	end)
+end
+
+MinBtn.MouseButton1Click:Connect(minimizeHubSlow)
+
+FloatBtn.MouseButton1Click:Connect(function()
+	if not floatMoved then
+		openHubSlow()
+	end
+end)
+
+local function validateKey()
+	local entered = normalizeKey(KeyInput.Text)
+	if entered == VALID_KEY then
+		StatusLabel.Text = "Key valida. Abriendo ZylorvHub..."
+		StatusLabel.TextColor3 = Color3.fromRGB(115, 225, 165)
+		task.wait(0.25)
+		if NoticeGui then NoticeGui:Destroy() end
+		if KeyGui then KeyGui:Destroy() end
+		HubGui.Enabled = true
+		openHubSlow()
+	else
+		StatusLabel.Text = "Key incorrecta."
+		StatusLabel.TextColor3 = Color3.fromRGB(255, 95, 95)
+	end
+end
+
+SubmitBtn.MouseButton1Click:Connect(validateKey)
+KeyInput.FocusLost:Connect(function(enterPressed)
+	if enterPressed then
+		validateKey()
+	end
 end)
 
 RunService.RenderStepped:Connect(function(dt)
-	camera = workspace.CurrentCamera
+	Camera = Workspace.CurrentCamera or Camera
 
-	if dragGoalPos and floatBtn.Visible then
-		local alpha = math.clamp(dt * 4.5, 0, 1)
-		local cur = floatBtn.Position
-		local nextX = cur.X.Offset + (dragGoalPos.X.Offset - cur.X.Offset) * alpha
-		local nextY = cur.Y.Offset + (dragGoalPos.Y.Offset - cur.Y.Offset) * alpha
-		floatBtn.Position = UDim2.fromOffset(nextX, nextY)
+	if FloatBtn.Visible and not draggingFloat then
+		FloatBtn.Position = FloatBtn.Position:Lerp(floatTargetPos, math.clamp(dt * 8, 0, 1))
 	end
 
-	if states.noclip then
-		setNoclip(true)
+	if not HubGui.Enabled then
+		return
 	end
 
-	updateRoleEsp()
-	updateGunEsp()
+	local char, hum, hrp = getCharacterParts(LocalPlayer)
+	if not char or not hum or not hrp then
+		return
+	end
 
-	if states.aimbot and hasSheriffGun() and camera then
-		local murderTarget = findMurdererChest()
-		if murderTarget then
-			local chestPos = murderTarget.Position + Vector3.new(0, 0.35, 0)
-			camera.CFrame = CFrame.lookAt(camera.CFrame.Position, chestPos)
+	if States.Noclip then
+		for _, part in ipairs(char:GetDescendants()) do
+			if part:IsA("BasePart") then
+				if originalCollision[part] == nil then
+					originalCollision[part] = part.CanCollide
+				end
+				part.CanCollide = false
+			end
+		end
+	end
+
+	if States.EspRoles then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer then
+				local pChar, _, pHrp = getCharacterParts(plr)
+				if pChar and pHrp then
+					local role = getPlayerRole(plr)
+					local bb = roleTags[plr]
+					if not bb or not bb.Parent then
+						bb = Instance.new("BillboardGui")
+						bb.Size = UDim2.fromOffset(140, 34)
+						bb.StudsOffset = Vector3.new(0, 3.2, 0)
+						bb.AlwaysOnTop = true
+						bb.Adornee = pHrp
+						bb.Parent = guiParent
+						local tl = Instance.new("TextLabel")
+						tl.Name = "Label"
+						tl.Size = UDim2.fromScale(1, 1)
+						tl.BackgroundTransparency = 1
+						tl.Font = Enum.Font.GothamBold
+						tl.TextSize = 13
+						tl.TextStrokeTransparency = 0.25
+						tl.Parent = bb
+						roleTags[plr] = bb
+					end
+					bb.Adornee = pHrp
+					local tl = bb:FindFirstChild("Label")
+					if tl then
+						tl.Text = plr.Name .. " [" .. role .. "]"
+						if role == "Murderer" then
+							tl.TextColor3 = Color3.fromRGB(255, 70, 70)
+						elseif role == "Sheriff" then
+							tl.TextColor3 = Color3.fromRGB(70, 175, 255)
+						else
+							tl.TextColor3 = Color3.fromRGB(90, 240, 130)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if States.EspGun then
+		local gun = findDroppedGun()
+		if gun then
+			if not gunHighlight or not gunHighlight.Parent then
+				gunHighlight = Instance.new("Highlight")
+				gunHighlight.FillColor = Color3.fromRGB(255, 220, 45)
+				gunHighlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+				gunHighlight.FillTransparency = 0.35
+				gunHighlight.Parent = guiParent
+			end
+			gunHighlight.Adornee = gun.Parent:IsA("Model") and gun.Parent or gun
+		else
+			clearGunEsp()
+		end
+	end
+
+	if States.Aimbot and Camera and playerHasGun(LocalPlayer) then
+		local bestPart = nil
+		local bestDist = math.huge
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and getPlayerRole(plr) == "Murderer" then
+				local pChar, _, pHrp = getCharacterParts(plr)
+				if pChar and pHrp then
+					local torso = pChar:FindFirstChild("UpperTorso") or pChar:FindFirstChild("Torso") or pHrp
+					local d = (torso.Position - hrp.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestPart = torso
+					end
+				end
+			end
+		end
+		if bestPart then
+			local targetCf = CFrame.lookAt(Camera.CFrame.Position, bestPart.Position)
+			Camera.CFrame = Camera.CFrame:Lerp(targetCf, math.clamp(dt * 14, 0, 1))
 		end
 	end
 end)
