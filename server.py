@@ -1,3 +1,4 @@
+import base64
 import os
 import tempfile
 from fastapi import FastAPI, HTTPException, Query
@@ -16,13 +17,32 @@ app.add_middleware(
 )
 
 
-def remove_file(path: str):
-    """Elimina el archivo temporal una vez enviada la descarga."""
+def remove_path(path: str):
+    """Elimina archivo o carpeta temporal una vez enviada la descarga."""
     try:
-        if os.path.exists(path):
+        if os.path.isfile(path):
             os.remove(path)
+        parent = os.path.dirname(path)
+        if parent and os.path.isdir(parent) and not os.listdir(parent):
+            os.rmdir(parent)
     except OSError:
         pass
+
+
+def prepare_cookies_file(tmp_dir: str) -> str | None:
+    """Crea un cookies.txt temporal si existe YTDL_COOKIES_B64 o un archivo local."""
+    cookies_b64 = os.getenv("YTDL_COOKIES_B64", "").strip()
+    if cookies_b64:
+        cookies_path = os.path.join(tmp_dir, "cookies.txt")
+        with open(cookies_path, "wb") as f:
+            f.write(base64.b64decode(cookies_b64))
+        return cookies_path
+
+    local_cookies = os.getenv("YTDL_COOKIES_FILE", "cookies.txt")
+    if os.path.exists(local_cookies):
+        return local_cookies
+
+    return None
 
 
 @app.get("/api/download")
@@ -34,13 +54,22 @@ def download_video(
     """Descarga el video usando yt-dlp y lo entrega como archivo MP4."""
     tmp_dir = tempfile.mkdtemp()
     output_template = os.path.join(tmp_dir, f"lardylan_{id}.%(ext)s")
+    cookies_file = prepare_cookies_file(tmp_dir)
 
     ydl_opts = {
         "format": "best[ext=mp4]/best",
         "outtmpl": output_template,
         "noplaylist": True,
         "quiet": True,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android", "web"],
+            }
+        },
     }
+
+    if cookies_file:
+        ydl_opts["cookiefile"] = cookies_file
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -54,7 +83,8 @@ def download_video(
             path=file_path,
             media_type="video/mp4",
             filename=f"youtube_{id}.mp4",
-            background=BackgroundTask(remove_file, file_path),
+            background=BackgroundTask(remove_path, file_path),
         )
     except Exception as exc:
+        remove_path(output_template)
         raise HTTPException(status_code=400, detail=f"Error al procesar el video: {exc}")
