@@ -1,4 +1,3 @@
-```python
 import os
 import tempfile
 from fastapi import FastAPI, HTTPException, Query
@@ -59,4 +58,3 @@ def download_video(
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Error al procesar el video: {exc}")
-```
