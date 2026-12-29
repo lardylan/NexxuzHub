@@ -1,4 +1,4 @@
-local AIMBOT_KEY_CONFIG = "AIMBOT_LARDYLAN_V3_9v4k8fp8n9p_jhjui24"
+local AIMBOT_KEY_CONFIG = "AIMBOT_LARDYLAN_V3_x7m2q9r4t1w_kplz24"
 local AIMBOT_KEY_EXPIRE_TIMESTAMP = os.time({
 	year = 2026,
 	month = 12,
