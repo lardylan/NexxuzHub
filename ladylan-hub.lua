@@ -1,25 +1,3 @@
---[[
-===============================================================================
-                         KEVEN HUB — AVISO DE AUTORÍA
-===============================================================================
-Autor / proyecto: KEVEN HUB
-Copyright (c) 2026 KEVEN HUB. Todos los derechos reservados.
-
-Este archivo y sus elementos originales de marca, diseño y presentación
-pertenecen a su autor, siempre que este tenga los derechos correspondientes.
-
-NO SE AUTORIZA, SIN PERMISO ESCRITO DEL TITULAR:
-- Quitar o reemplazar los créditos de autoría.
-- Redistribuir el proyecto atribuyéndoselo a otra persona.
-- Publicar copias modificadas como si fueran el proyecto original.
-
-La modificación técnica de una copia no transfiere la autoría del proyecto.
-Este aviso identifica la autoría, pero no impide técnicamente editar el archivo.
-
-===============================================================================
-]]
-
--- ===== KEVEN HUB =====
 Players = game:GetService("Players")
 RunService = game:GetService("RunService")
 UserInputService = game:GetService("UserInputService")
@@ -91,14 +69,14 @@ function notify(title, text)
 end
 
 screenGui = Instance.new("ScreenGui")
-screenGui.Name = "NexvyrHub_Overlays"
+screenGui.Name = "Lardylan_Overlays"
 screenGui.ResetOnSpawn = false
 screenGui.IgnoreGuiInset = true
 screenGui.DisplayOrder = 999
 screenGui.Parent = player:WaitForChild("PlayerGui")
 
 espFolder = Instance.new("Folder")
-espFolder.Name = "NexvyrESPFolder"
+espFolder.Name = "LardylanESPFolder"
 espFolder.Parent = screenGui
 
 function makeDraggable(guiObject, objectToMove, callback)
@@ -135,7 +113,7 @@ function makeDraggable(guiObject, objectToMove, callback)
 end
 
 NotifContainer = Instance.new("Frame")
-NotifContainer.Name = "NexvyrMinimalNotifs"
+NotifContainer.Name = "LardylanMinimalNotifs"
 NotifContainer.Size = UDim2.new(0, 300, 0.5, 0)
 NotifContainer.AnchorPoint = Vector2.new(1, 1)
 NotifContainer.Position = UDim2.new(1, -20, 1, -20)
@@ -279,8 +257,8 @@ end
 
 okWindow, Window = pcall(function()
     return WindUI:CreateWindow({
-        Title = "KEVEN HUB",
-        Author = "KEVEN HUB",
+        Title = "LARDYLAN HUB",
+        Author = "By lardylan🇦🇷",
         Folder = "Nexvyr_WindUI",
         Acrylic = false,
         Transparent = false,
@@ -289,7 +267,7 @@ okWindow, Window = pcall(function()
         Background = "rbxthumb://type=Asset&id=7607741428&w=420&h=420",
         BackgroundImageTransparency = 0.35,
         OpenButton = {
-            Title = "KEVEN HUB",
+            Title = "LARDYLAN HUB",
             Icon = "rbxthumb://type=Asset&id=118232139384203&w=420&h=420",
             IconSize = 9,
             CornerRadius = UDim.new(1),
